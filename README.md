@@ -2,6 +2,9 @@
 
 把 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 和 [FFmpeg](https://ffmpeg.org/) 打包成一个**双击即装的 Windows 图形安装程序**：自带运行时、不需要 Python、不需要管理员权限、安装目录随便放（D 盘、移动硬盘都行）。
 
+装完就是一个**图形下载器**：粘贴链接 → 选画质 → 点「开始下载」，全程不用碰命令行。
+
+- 图形界面：自动填入剪贴板链接、画质下拉菜单、实时进度与日志、批量链接、播放列表、字幕、Cookie、自定义目录
 - 安装包：单个 `.exe`，双击弹向导，勾选组件 → 下一步 → 完事
 - 便携版：`.zip` 解压即用，整个文件夹扔 U 盘带走
 - 核心零限制：yt-dlp 是 Unlicense 公有领域授权，无广告、无水印、无下载次数、无画质锁
@@ -14,13 +17,14 @@
 
 1. 到 [Releases](../../releases) 下载 `ytdlp-toolkit-win10-x64.exe`
 2. 双击运行 → 勾选组件 → 点「浏览…」选安装目录 → 「下一步」
-3. 完成后**重新打开一个终端**，敲 `yt-dlp --version` 验证
+3. 完成页点「启动下载器」，或双击桌面的「FetchrVidio 下载器」→ 粘贴链接 → 选画质 → 「开始下载」
 
 **方式二：便携版**
 
 下载 `ytdlp-toolkit-win10-x64.zip`，解压到任意位置：
 
 ```bat
+下载器.bat           :: 打开图形下载器（主入口）
 start.bat            :: 打开已配好环境的命令行
 download.bat         :: 拖视频链接上去直接下载最高画质
 download-mp3.bat     :: 拖链接上去只抽 mp3
@@ -36,6 +40,41 @@ ytdlp-toolkit-win10-x64.exe
 ```
 
 日志写到 `%TEMP%\ytdlp-toolkit-install.log`，退出码 `0` 成功 / `1` 失败。
+
+## 图形界面（主入口）
+
+```
+┌──────────────────────────────────────────────────────────┐
+│ ↓  FetchrVidio 视频下载器                       使用说明  │
+│    粘贴链接 → 选择参数 → 点「开始下载」，全程不用敲命令      │
+├──────────────────────────────────────────────────────────┤
+│ 视频链接（可以一次粘贴多条，每行一条）                      │
+│ [ https://www.bilibili.com/video/BV...           ] 粘贴   │
+│ 已识别 1 条链接，点「开始下载」即可                        │
+├──────────────────────────────────────────────────────────┤
+│ 下载设置                                                  │
+│ 画质 / 格式        保存位置                                │
+│ [1080P 及以下 ▾]   [D:\yt-dlp-toolkit\output] [浏览...]   │
+│ □ 下载整个播放列表  文件名模板                             │
+│ □ 同时下载字幕      [%(title)s.%(ext)s]                   │
+│ □ 把字幕压进视频    分片并发                               │
+│ □ 嵌入封面与作者    [自动（推荐）▾]                        │
+│ 浏览器 Cookie       ☑ 下载完成后打开所在文件夹             │
+│ [不使用（公开视频）▾]                                      │
+├──────────────────────────────────────────────────────────┤
+│ [Merger] Merging formats into "...【官方 MV】...mp4"      │
+├──────────────────────────────────────────────────────────┤
+│ ███████████████████████  [开始下载] [停止] [打开输出目录]  │
+└──────────────────────────────────────────────────────────┘
+```
+
+打开时自动把剪贴板里的链接填进去；粘贴多条会依次下载。画质下拉的六档对应：最佳画质 / 1080P / 720P / 480P / 仅 MP3 / 仅音频原格式。
+
+启动参数（快捷方式、计划任务可用）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File fetchr-gui.ps1 -StartUrl "视频链接"
+```
 
 ## 安装向导
 
@@ -94,12 +133,14 @@ yt-dlp -U
 ```
 FetchrVidio/
 ├─ src/                        安装器与服务脚本（进 Git）
+│  ├─ fetchr-gui.ps1           图形下载器（主入口，WinForms）
 │  ├─ setup.ps1                图形安装向导（PowerShell 5.1 + WinForms，零依赖）
 │  ├─ setup.bat                隐藏控制台拉起向导
 │  ├─ install.bat / uninstall.bat  PATH 注册 / 移除
 │  ├─ start.bat                打开已配好环境的终端
 │  ├─ download.bat             拖拽链接下载视频
 │  └─ download-mp3.bat         拖拽链接抽音频
+├─ assets/app.ico              桌面快捷方式图标
 ├─ build/
 │  ├─ build.ps1                一键构建：下二进制 → 组装 → 出 zip + exe
 │  └─ iexpress.sed             自解压包模板（由 build.ps1 渲染）
@@ -128,6 +169,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
 - **IExpress 会压平子目录**（`bin\a.txt` → `a.txt`），因此 `setup.ps1` 同时兼容「扁平载荷」和「`bin\` 子目录」两种布局。
 - **必须用 GPL 版 FFmpeg**：LGPL 构建剔除了 GPL 许可的 libx264，转码 H.264 会直接报 `Unknown encoder 'libx264'`。yt-dlp 的合并走流复制不受影响，但转码就废了。
 - **弃用 7-Zip SFX**：7-Zip 26.01 的 extra 包已不再提供可执行 `RunProgram` 的安装型 SFX 模块（只剩 `7za`）。
+- **日志采集绕开 PowerShell 事件系统**：`Form.ShowDialog()` 的模态循环里 `Register-ObjectEvent` 根本不派发（踩过坑），于是用 `Add-Type` 编译一个小 C# 桥接类挂 `OutputDataReceived`，把行写进 `ConcurrentQueue`，界面用 `Timer` 每 250ms 取走。
+- **中文日志要按 ANSI 解码**：yt-dlp 的 Python 运行时向管道写的是系统代码页（中文 Windows 为 CP936），按 UTF-8 解码会把标题变成 `????`，所以用 `Encoding.Default`。设 `PYTHONUTF8=1` 反而会让 PyInstaller 版直接崩在 `Winsock 10106`。
+- **DPI**：同一次 `Add-Type` 里调 `SetProcessDPIAware()`，125% / 150% 缩放下界面按真实像素绘制，不会被系统位图拉伸成模糊图。
 
 ## 常见问题
 

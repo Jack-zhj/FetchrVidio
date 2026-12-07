@@ -16,7 +16,7 @@ DisplayLicense=
 FinishMessage=
 TargetName=@TARGET@
 FriendlyName=yt-dlp + FFmpeg 整合包
-AppLaunched=setup.bat
+AppLaunched=cmd.exe /c setup.bat
 PostInstallCmd=<None>
 AdminQuietInstCmd=
 UserQuietInstCmd=
@@ -29,6 +29,8 @@ FILE2="yt-dlp.exe"
 FILE3="ffmpeg.exe"
 FILE4="ffprobe.exe"
 FILE5="README.txt"
+FILE6="fetchr-gui.ps1"
+FILE7="app.ico"
 
 [SourceFiles]
 SourceFiles0=@SOURCEDIR@\
@@ -40,3 +42,5 @@ SourceFiles0=@SOURCEDIR@\
 %FILE3%=
 %FILE4%=
 %FILE5%=
+%FILE6%=
+%FILE7%=

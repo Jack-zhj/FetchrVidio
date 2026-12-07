@@ -37,8 +37,8 @@ $Components = @(
                       Desc='读取视频编码、时长、码率等元信息，日常下载用不到，要分析素材时才需要' },
   [pscustomobject]@{ Id='path';     Name='加入系统 PATH';        Tag='建议';     TagColor=$C_TAGREC; Size='无额外占用'; Lock=$false
                       Desc='安装后可在任意终端窗口直接使用 yt-dlp 命令，不必进入安装目录' },
-  [pscustomobject]@{ Id='shortcut'; Name='创建桌面快捷方式';      Tag='可选';     TagColor=$C_TAGOPT; Size='无额外占用'; Lock=$false
-                      Desc='在桌面生成「yt-dlp 命令行」入口，双击即可开始下载' }
+  [pscustomobject]@{ Id='shortcut'; Name='创建桌面快捷方式';      Tag='推荐';     TagColor=$C_TAGREC; Size='无额外占用'; Lock=$false
+                      Desc='在桌面生成「FetchrVidio 下载器」图标，双击打开图形界面，粘贴链接就能下' }
 )
 
 $StartBat = @'
@@ -59,6 +59,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=$env:TARGET; $c=[Envi
 echo.
 echo Done. You can now delete this folder.
 pause
+'@
+
+$GuiBat = @'
+@echo off
+rem FetchrVidio 图形界面入口（建议用桌面快捷方式，不会闪黑框）
+start "" powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0fetchr-gui.ps1"
 '@
 
 function Write-Log {
@@ -104,6 +110,13 @@ function Install-Components {
   Set-Content -Path (Join-Path $TargetDir 'uninstall.bat') -Value $UnBat -Encoding ascii
   $readme = Join-Path $SrcDir 'README.txt'
   if (Test-Path $readme) { Copy-Item $readme (Join-Path $TargetDir 'README.txt') -Force }
+
+  # 图形界面：主脚本 + 图标 + 无黑框启动入口
+  foreach ($n in @('fetchr-gui.ps1', 'app.ico')) {
+    $f = Join-Path $SrcDir $n
+    if (Test-Path $f) { Copy-Item $f (Join-Path $TargetDir $n) -Force }
+  }
+  Set-Content -Path (Join-Path $TargetDir '下载器.bat') -Value $GuiBat -Encoding ascii
   $done++
 
   if ($Selected -contains 'path') {
@@ -119,11 +132,24 @@ function Install-Components {
   if ($Selected -contains 'shortcut') {
     & $fire '正在创建桌面快捷方式' ([int](5 + ($done / $totalTasks) * 75))
     $ws = New-Object -ComObject WScript.Shell
-    $lnk = $ws.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'yt-dlp 命令行.lnk'))
-    $lnk.TargetPath = (Join-Path $TargetDir 'start.bat')
-    $lnk.WorkingDirectory = $TargetDir
-    $lnk.Description = 'yt-dlp + FFmpeg 命令行'
-    $lnk.Save()
+    $lnkPath = Join-Path ([Environment]::GetFolderPath('Desktop')) 'FetchrVidio 下载器.lnk'
+    $gui = Join-Path $TargetDir 'fetchr-gui.ps1'
+    if (Test-Path $gui) {
+      $lnk = $ws.CreateShortcut($lnkPath)
+      $lnk.TargetPath = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+      $lnk.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $gui + '"'
+      $lnk.WorkingDirectory = $TargetDir
+      $ico = Join-Path $TargetDir 'app.ico'
+      if (Test-Path $ico) { $lnk.IconLocation = $ico }
+      $lnk.Description = 'FetchrVidio 视频下载器 - 粘贴链接即可下载'
+      $lnk.Save()
+    } else {
+      $lnk = $ws.CreateShortcut($lnkPath)
+      $lnk.TargetPath = (Join-Path $TargetDir 'start.bat')
+      $lnk.WorkingDirectory = $TargetDir
+      $lnk.Description = 'yt-dlp + FFmpeg 命令行'
+      $lnk.Save()
+    }
     $done++
   }
 
@@ -174,7 +200,7 @@ $lblTitle.Location = New-Object Drawing.Point(24, 14)
 $hdr.Controls.Add($lblTitle)
 
 $lblSub = New-Object Windows.Forms.Label
-$lblSub.Text = '勾选需要的组件，点击「下一步」即可完成安装。全部安装约占用 338 MB 磁盘空间。'
+$lblSub.Text = '勾选需要的组件，点「下一步」即可。装完打开「FetchrVidio 下载器」，粘贴链接就能下载。'
 $lblSub.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
 $lblSub.ForeColor = $C_SUB
 $lblSub.BackColor = [Drawing.Color]::Transparent
@@ -321,6 +347,25 @@ $btnOpen.FlatStyle = 'System'
 $btnOpen.Add_Click({ Start-Process explorer.exe $TargetDir })
 $panelDone.Controls.Add($btnOpen)
 
+$btnLaunch = New-Object Windows.Forms.Button
+$btnLaunch.Text = '启动下载器'
+$btnLaunch.Size = New-Object Drawing.Size(132, 32)
+$btnLaunch.Location = New-Object Drawing.Point(160, 272)
+$btnLaunch.FlatStyle = 'Flat'
+$btnLaunch.FlatAppearance.BorderSize = 0
+$btnLaunch.BackColor = $C_ACCENT
+$btnLaunch.ForeColor = [Drawing.Color]::White
+$btnLaunch.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9, [Drawing.FontStyle]::Bold)
+$btnLaunch.Add_Click({
+  $gui = Join-Path $TargetDir 'fetchr-gui.ps1'
+  if (Test-Path $gui) {
+    Start-Process powershell.exe -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $gui + '"'))
+  } else {
+    Start-Process explorer.exe $TargetDir
+  }
+})
+$panelDone.Controls.Add($btnLaunch)
+
 $footer = New-Object Windows.Forms.Panel
 $footer.Location = New-Object Drawing.Point(0, 392)
 $footer.Size = New-Object Drawing.Size(740, 108)
@@ -427,7 +472,8 @@ function Start-Install {
     if ($sel -contains 'path')     { $lines += '  - 已加入系统 PATH' }
     if ($sel -contains 'shortcut') { $lines += '  - 已创建桌面快捷方式' }
     $lines += ''
-    $lines += '重新打开终端后即可使用 yt-dlp；卸载运行 uninstall.bat。'
+    $lines += '点「启动下载器」或桌面图标即可开始：粘贴视频链接，选好画质，点「开始下载」。'
+    $lines += '想用命令行时，重新打开终端后即可使用 yt-dlp；卸载运行 uninstall.bat。'
     $lblDoneInfo.Text = ($lines -join "`r`n")
 
     $panelInstall.Visible = $false
