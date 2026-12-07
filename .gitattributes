@@ -1,0 +1,7 @@
+# 批处理必须 CRLF，否则 cmd 解析多行块会出错
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+*.ps1  text eol=crlf
+*.sed  text eol=crlf
+*.md   text eol=lf
+*.yml  text eol=lf

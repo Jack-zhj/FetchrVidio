@@ -1,0 +1,151 @@
+# FetchrVidio — yt-dlp + FFmpeg 一键安装整合包
+
+把 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 和 [FFmpeg](https://ffmpeg.org/) 打包成一个**双击即装的 Windows 图形安装程序**：自带运行时、不需要 Python、不需要管理员权限、安装目录随便放（D 盘、移动硬盘都行）。
+
+- 安装包：单个 `.exe`，双击弹向导，勾选组件 → 下一步 → 完事
+- 便携版：`.zip` 解压即用，整个文件夹扔 U 盘带走
+- 核心零限制：yt-dlp 是 Unlicense 公有领域授权，无广告、无水印、无下载次数、无画质锁
+
+> 仓库只放源码和构建脚本，二进制（`ffmpeg.exe` 150 MB+）不进 Git —— 见 [Releases](../../releases) 页下载成品，或自己跑 `build\build.ps1` 构建。
+
+## 安装
+
+**方式一：安装包（推荐）**
+
+1. 到 [Releases](../../releases) 下载 `ytdlp-toolkit-win10-x64.exe`
+2. 双击运行 → 勾选组件 → 点「浏览…」选安装目录 → 「下一步」
+3. 完成后**重新打开一个终端**，敲 `yt-dlp --version` 验证
+
+**方式二：便携版**
+
+下载 `ytdlp-toolkit-win10-x64.zip`，解压到任意位置：
+
+```bat
+start.bat            :: 打开已配好环境的命令行
+download.bat         :: 拖视频链接上去直接下载最高画质
+download-mp3.bat     :: 拖链接上去只抽 mp3
+setup.bat            :: 想装进系统时再跑这个
+```
+
+**方式三：静默部署（批量装机用）**
+
+```bat
+set SETUP_SILENT=1
+set SETUP_DIR=D:\Tools\yt-dlp
+ytdlp-toolkit-win10-x64.exe
+```
+
+日志写到 `%TEMP%\ytdlp-toolkit-install.log`，退出码 `0` 成功 / `1` 失败。
+
+## 安装向导
+
+```
+┌──────────────────────────────────────────────────────────┐
+│  yt-dlp + FFmpeg 安装向导                                  │
+│  勾选需要的组件，点击「下一步」即可完成安装                   │
+├──────────────────────────────────────────────────────────┤
+│ ☑ yt-dlp 下载核心      必装      22.5 MB                   │
+│ ☑ FFmpeg 音视频合并     强烈建议  157.8 MB                  │
+│ ☑ ffprobe 媒体信息探测  可选      157.6 MB                  │
+│ ☑ 加入系统 PATH        建议      无额外占用                 │
+│ ☑ 创建桌面快捷方式      可选      无额外占用                 │
+├──────────────────────────────────────────────────────────┤
+│ 安装位置（可自定义，支持任意盘符）                            │
+│ [ D:\Tools\yt-dlp              ] [ 浏览... ]               │
+│ 目录不存在会自动创建，无写权限会提示重选                      │
+│                          [ 取消 ]  [ 下一步 ]              │
+└──────────────────────────────────────────────────────────┘
+```
+
+默认五项**全部勾选**，默认目录 `%LOCALAPPDATA%\Programs\yt-dlp-toolkit`（免管理员），但可以改成任意路径。只想下载不转码的话，取消 `ffprobe` 能省 157 MB。
+
+卸载：运行安装目录下的 `uninstall.bat`（从 PATH 移除、删快捷方式），再删除目录即可。
+
+## 常用命令
+
+```bash
+# 最高画质（自动选最佳视频流 + 音频流，调用 FFmpeg 合并）
+yt-dlp -f "bv*+ba/b" "视频链接"
+
+# 只要音频，转 mp3
+yt-dlp -x --audio-format mp3 "视频链接"
+
+# 限制在 1080p 以内
+yt-dlp -f "bv*[height<=1080]+ba/b[height<=1080]" "视频链接"
+
+# 整份播放列表，带序号命名
+yt-dlp -o "%(playlist)s/%(playlist_index)s-%(title)s.%(ext)s" "播放列表链接"
+
+# 连字幕一起下（中文优先 + 英文）
+yt-dlp --write-subs --sub-langs "zh.*,en" "视频链接"
+
+# 需要登录才能看的高清（B 站大会员 / YouTube 会员清晰度）
+yt-dlp --cookies-from-browser chrome "视频链接"     # edge / firefox 同理
+
+# 只解析不下载，先看有哪些清晰度
+yt-dlp -F "视频链接"
+
+# 更新本体（站点改版后靠它修复）
+yt-dlp -U
+```
+
+## 仓库结构
+
+```
+FetchrVidio/
+├─ src/                        安装器与服务脚本（进 Git）
+│  ├─ setup.ps1                图形安装向导（PowerShell 5.1 + WinForms，零依赖）
+│  ├─ setup.bat                隐藏控制台拉起向导
+│  ├─ install.bat / uninstall.bat  PATH 注册 / 移除
+│  ├─ start.bat                打开已配好环境的终端
+│  ├─ download.bat             拖拽链接下载视频
+│  └─ download-mp3.bat         拖拽链接抽音频
+├─ build/
+│  ├─ build.ps1                一键构建：下二进制 → 组装 → 出 zip + exe
+│  └─ iexpress.sed             自解压包模板（由 build.ps1 渲染）
+├─ docs/USAGE.txt              随包分发的中文说明（安装后同目录可读）
+└─ .github/workflows/build.yml 推 tag 时自动构建并发布 Release
+```
+
+## 自己构建
+
+```powershell
+# 全流程：下载官方二进制 → 组装 dist → 生成 zip 与 exe
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
+
+# 已有二进制时跳过下载
+.\build\build.ps1 -SkipDownload
+```
+
+产物落在 `dist\`：`ytdlp-toolkit\`（目录）、`ytdlp-toolkit-win10-x64.zip`、`ytdlp-toolkit-win10-x64.exe`。
+
+构建依赖：Windows 10/11 + PowerShell 5.1，封装 exe 用系统自带的 `IExpress`（`System32\iexpress.exe`），**不需要 NSIS / 7-Zip / 编译工具链**。
+
+## 实现要点
+
+- **零依赖 GUI**：安装向导是手写的 WinForms 脚本（`setup.ps1`，UTF-8 带 BOM，否则 PowerShell 5.1 读中文会乱码），分发时不带任何运行时。
+- **单文件自解压**：用 IExpress 封装，CAB 的 MSZIP 压缩率比 zip 的 deflate 更好，所以 exe（122 MB）反而比 zip（144 MB）小。
+- **IExpress 会压平子目录**（`bin\a.txt` → `a.txt`），因此 `setup.ps1` 同时兼容「扁平载荷」和「`bin\` 子目录」两种布局。
+- **必须用 GPL 版 FFmpeg**：LGPL 构建剔除了 GPL 许可的 libx264，转码 H.264 会直接报 `Unknown encoder 'libx264'`。yt-dlp 的合并走流复制不受影响，但转码就废了。
+- **弃用 7-Zip SFX**：7-Zip 26.01 的 extra 包已不再提供可执行 `RunProgram` 的安装型 SFX 模块（只剩 `7za`）。
+
+## 常见问题
+
+**提示 `ffmpeg not found`？** `ffmpeg.exe` 必须和 `yt-dlp.exe` 在同一目录（yt-dlp 只在自身目录找）。别拆散目录结构。
+
+**装完 PATH 了还是找不到命令？** 已打开的终端不会刷新环境变量，必须新开窗口。
+
+**下载突然报错？** 站点改版，先更新本体：`yt-dlp -U`。
+
+**某些网站下不了？** Netflix 这类 Widevine DRM 加密内容，任何开源工具都无解，这是加密与版权限制，不是工具问题。
+
+**exe 被 SmartScreen 拦住？** 安装包未做数字签名，点「更多信息」→「仍要运行」即可。要免提示需要购买代码签名证书。
+
+## 许可
+
+本仓库的安装器与批处理脚本采用 [MIT](LICENSE)。随包分发的第三方组件各自遵循其原始许可：
+
+- **yt-dlp** — Unlicense（公有领域），https://github.com/yt-dlp/yt-dlp
+- **FFmpeg** — GPL v3 构建（含 libx264 / libx265 / libmp3lame），https://ffmpeg.org/legal.html
+
+请仅下载你有权保存的内容，遵守所在平台的服务条款与当地法律。工具本身中立，用途由使用者负责。

@@ -1,0 +1,57 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build package
+        shell: pwsh
+        run: |
+          ./build/build.ps1 `
+            -YtDlpMirror 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe'
+
+      - name: Show output
+        shell: pwsh
+        run: Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Smoke test binaries
+        shell: pwsh
+        run: |
+          ./dist/ytdlp-toolkit/bin/yt-dlp.exe --version
+          $v = & ./dist/ytdlp-toolkit/bin/ffmpeg.exe -hide_banner -version 2>$null | Select-Object -First 1
+          Write-Output $v
+          $enc = (& ./dist/ytdlp-toolkit/bin/ffmpeg.exe -hide_banner -encoders 2>$null) -join "`n"
+          if ($enc -notmatch 'libx264') { throw 'libx264 missing' }
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ytdlp-toolkit-win10-x64
+          path: |
+            dist/ytdlp-toolkit-win10-x64.zip
+            dist/ytdlp-toolkit-win10-x64.exe
+          if-no-files-found: warn
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          draft: false
+          generate_release_notes: true
+          files: |
+            dist/ytdlp-toolkit-win10-x64.exe
+            dist/ytdlp-toolkit-win10-x64.zip
