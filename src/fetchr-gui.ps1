@@ -19,6 +19,7 @@ param(
   [string]$TestUrl = 'https://www.bilibili.com/video/BV1xx411c7mD'
 )
 
+
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- 参数构建
@@ -34,12 +35,25 @@ function Quote-Arg([string]$s) {
   return $s
 }
 
+# 画质档位：兼容模式先挑 H.264（avc1）画面，挑不到再退回任意编码
+function Add-VideoFormat($list, [bool]$Compat, [int]$MaxHeight) {
+  $list.Add('-f')
+  if ($Compat) {
+    $list.Add("bv*[height<=$MaxHeight][vcodec^=avc1]+ba/b[height<=$MaxHeight][vcodec^=avc1]/bv*[height<=$MaxHeight]+ba/b[height<=$MaxHeight]/b")
+  } else {
+    $list.Add("bv*[height<=$MaxHeight]+ba/b[height<=$MaxHeight]/b")
+  }
+  $list.Add('--merge-output-format')
+  $list.Add('mp4')
+}
+
 # 把界面选项翻译成 yt-dlp 参数数组；不依赖任何界面控件，便于自检
 function New-DownloadArgs {
   param(
     [string[]]$Urls = @(),
     [string]$BinDir = '',
     [int]$Quality = 1,
+    [switch]$Compat,
     [switch]$Playlist,
     [switch]$Subs,
     [switch]$EmbedSubs,
@@ -59,10 +73,15 @@ function New-DownloadArgs {
   if ($OutDir) { $a.Add('--paths'); $a.Add($OutDir) }
 
   switch ($Quality) {
-    0 { $a.Add('-f'); $a.Add('bv*+ba/b');                        $a.Add('--merge-output-format'); $a.Add('mp4') }
-    1 { $a.Add('-f'); $a.Add('bv*[height<=1080]+ba/b[height<=1080]/b'); $a.Add('--merge-output-format'); $a.Add('mp4') }
-    2 { $a.Add('-f'); $a.Add('bv*[height<=720]+ba/b[height<=720]/b');   $a.Add('--merge-output-format'); $a.Add('mp4') }
-    3 { $a.Add('-f'); $a.Add('bv*[height<=480]+ba/b[height<=480]/b');   $a.Add('--merge-output-format'); $a.Add('mp4') }
+    0 {
+      $a.Add('-f')
+      if ($Compat) { $a.Add('bv*[vcodec^=avc1]+ba/bv*+ba/b/b') }
+      else          { $a.Add('bv*+ba/b') }
+      $a.Add('--merge-output-format'); $a.Add('mp4')
+    }
+    1 { Add-VideoFormat $a $Compat 1080 }
+    2 { Add-VideoFormat $a $Compat 720 }
+    3 { Add-VideoFormat $a $Compat 480 }
     4 { $a.Add('-f'); $a.Add('ba/b'); $a.Add('-x'); $a.Add('--audio-format'); $a.Add('mp3'); $a.Add('--audio-quality'); $a.Add('0') }
     5 { $a.Add('-f'); $a.Add('ba/b'); $a.Add('-x') }
   }
@@ -105,11 +124,13 @@ if ($SelfTest) {
   Write-Host ('ffmpeg   : ' + (Test-Path (Join-Path $bd 'ffmpeg.exe')))
   Write-Host ''
   foreach ($q in 0..5) {
+    $argv = New-DownloadArgs -Urls @($TestUrl) -BinDir $bd -Quality $q -Compat -OutDir 'C:\Temp\out'
+    Write-Host ('[Q' + $q + ' 兼容] ' + (($argv | ForEach-Object { Quote-Arg $_ }) -join ' '))
     $argv = New-DownloadArgs -Urls @($TestUrl) -BinDir $bd -Quality $q -OutDir 'C:\Temp\out'
-    Write-Host ('[Q' + $q + '] ' + (($argv | ForEach-Object { Quote-Arg $_ }) -join ' '))
+    Write-Host ('[Q' + $q + ' 原画] ' + (($argv | ForEach-Object { Quote-Arg $_ }) -join ' '))
     Write-Host ''
   }
-  $argv = New-DownloadArgs -Urls @($TestUrl) -BinDir $bd -Quality 1 -Playlist -Subs -EmbedSubs -Meta -CookieBrowser 'chrome' -Fragments 8 -OutDir 'C:\Temp\out'
+  $argv = New-DownloadArgs -Urls @($TestUrl) -BinDir $bd -Quality 1 -Compat -Playlist -Subs -EmbedSubs -Meta -CookieBrowser 'chrome' -Fragments 8 -OutDir 'C:\Temp\out'
   Write-Host ('[ALL] ' + (($argv | ForEach-Object { Quote-Arg $_ }) -join ' '))
   exit 0
 }
@@ -206,15 +227,25 @@ if (Test-Path $CfgFile) {
   } catch { }
 }
 
-$C_BG     = [Drawing.Color]::FromArgb(255, 255, 255)
-$C_PANEL  = [Drawing.Color]::FromArgb(247, 249, 251)
-$C_CARD   = [Drawing.Color]::FromArgb(250, 251, 252)
-$C_TEXT   = [Drawing.Color]::FromArgb(23, 26, 31)
-$C_SUB    = [Drawing.Color]::FromArgb(108, 117, 128)
-$C_HINT   = [Drawing.Color]::FromArgb(150, 158, 168)
-$C_ACCENT = [Drawing.Color]::FromArgb(31, 111, 235)
-$C_OK     = [Drawing.Color]::FromArgb(16, 124, 65)
-$C_ERR    = [Drawing.Color]::FromArgb(190, 40, 40)
+$C_BG     = [Drawing.Color]::FromArgb(244, 246, 251)
+$C_CARD   = [Drawing.Color]::FromArgb(255, 255, 255)
+$C_PANEL  = [Drawing.Color]::FromArgb(240, 243, 249)
+$C_TEXT   = [Drawing.Color]::FromArgb(15, 23, 42)
+$C_TITLE  = [Drawing.Color]::FromArgb(17, 24, 39)
+$C_BODY   = [Drawing.Color]::FromArgb(51, 65, 85)
+$C_SUB    = [Drawing.Color]::FromArgb(100, 116, 139)
+$C_HINT   = [Drawing.Color]::FromArgb(148, 163, 184)
+$C_LINE   = [Drawing.Color]::FromArgb(232, 237, 245)
+$C_BORDER = [Drawing.Color]::FromArgb(225, 231, 240)
+$C_TRACK  = [Drawing.Color]::FromArgb(233, 238, 247)
+$C_ACCENT = [Drawing.Color]::FromArgb(47, 107, 255)
+$C_ACC_H  = [Drawing.Color]::FromArgb(31, 88, 230)
+$C_HEAD1  = [Drawing.Color]::FromArgb(14, 26, 47)
+$C_HEAD2  = [Drawing.Color]::FromArgb(27, 58, 102)
+$C_GHOST  = [Drawing.Color]::FromArgb(27, 44, 77)
+$C_GHOSTH = [Drawing.Color]::FromArgb(38, 61, 102)
+$C_OK     = [Drawing.Color]::FromArgb(21, 128, 61)
+$C_ERR    = [Drawing.Color]::FromArgb(220, 38, 38)
 
 $script:running   = $false
 $script:proc      = $null
@@ -227,92 +258,480 @@ $form = New-Object Windows.Forms.Form
 $form.Text = 'FetchrVidio · 视频下载器'
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::Dpi
-$form.ClientSize = New-Object Drawing.Size(940, 706)
-$form.MinimumSize = New-Object Drawing.Size(760, 620)
+$form.ClientSize = New-Object Drawing.Size(980, 800)
+$form.MinimumSize = New-Object Drawing.Size(996, 839)
 $form.StartPosition = 'CenterScreen'
 $form.BackColor = $C_BG
 $form.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
 $form.AllowDrop = $true
+$icoPath = Join-Path $Root 'app.ico'
+if (Test-Path $icoPath) { try { $form.Icon = New-Object Drawing.Icon($icoPath) } catch { } }
 
+# ---- 绘制小工具 -------------------------------------------------------------
+function New-RoundPath([int]$w, [int]$h, [int]$r, [int]$ox = 0, [int]$oy = 0) {
+  if ($r -lt 1) { $r = 1 }
+  $d = $r * 2
+  if ($d -gt $w) { $d = $w }
+  if ($d -gt $h) { $d = $h }
+  $p = New-Object Drawing.Drawing2D.GraphicsPath
+  $p.AddArc($ox, $oy, $d, $d, 180, 90)
+  $p.AddArc($ox + $w - $d, $oy, $d, $d, 270, 90)
+  $p.AddArc($ox + $w - $d, $oy + $h - $d, $d, $d, 0, 90)
+  $p.AddArc($ox, $oy + $h - $d, $d, $d, 90, 90)
+  $p.CloseFigure()
+  return $p
+}
+
+function Set-Round($ctrl, [int]$r) {
+  try {
+    $ctrl.Region = New-Object Drawing.Region (New-RoundPath ([int]$ctrl.Width) ([int]$ctrl.Height) $r)
+  } catch { }
+}
+
+# 白色圆角卡片：自带 1px 描边，靠层次而非阴影区分区块
+function New-Card([int]$x, [int]$y, [int]$w, [int]$h) {
+  $c = New-Object Windows.Forms.Panel
+  $c.Location = New-Object Drawing.Point($x, $y)
+  $c.Size = New-Object Drawing.Size($w, $h)
+  $c.BackColor = $script:C_CARD
+  $c.Add_Paint({
+    param($s, $e)
+    try {
+      $g = $e.Graphics
+      $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) 10
+      $pen = New-Object Drawing.Pen($script:C_BORDER, 1)
+      $g.DrawPath($pen, $path)
+      $pen.Dispose()
+      $path.Dispose()
+    } catch { }
+  })
+  return $c
+}
+
+function New-Cap($parent, [string]$text, [int]$x, [int]$y) {
+  $l = New-Object Windows.Forms.Label
+  $l.Text = $text
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI', 10, [Drawing.FontStyle]::Bold)
+  $l.ForeColor = $script:C_TITLE
+  $l.BackColor = [Drawing.Color]::Transparent
+  $l.AutoSize = $true
+  $l.Location = New-Object Drawing.Point($x, $y)
+  $parent.Controls.Add($l)
+  return $l
+}
+
+function New-FieldLabel($parent, [string]$text, [int]$x, [int]$y) {
+  $l = New-Object Windows.Forms.Label
+  $l.Text = $text
+  $l.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8.5)
+  $l.ForeColor = $script:C_SUB
+  $l.BackColor = [Drawing.Color]::Transparent
+  $l.AutoSize = $true
+  $l.Location = New-Object Drawing.Point($x, $y)
+  $parent.Controls.Add($l)
+  return $l
+}
+
+function New-Line($parent, [int]$x, [int]$y, [int]$w) {
+  $l = New-Object Windows.Forms.Panel
+  $l.Location = New-Object Drawing.Point($x, $y)
+  $l.Size = New-Object Drawing.Size($w, 1)
+  $l.BackColor = $script:C_LINE
+  $parent.Controls.Add($l)
+  return $l
+}
+
+# 输入框：外框自己画（圆角 + 细描边），内部 TextBox 去掉系统边框
+function New-Input($parent, [int]$x, [int]$y, [int]$w, [int]$h, [bool]$multi) {
+  $frame = New-Object Windows.Forms.Panel
+  $frame.Location = New-Object Drawing.Point($x, $y)
+  $frame.Size = New-Object Drawing.Size($w, $h)
+  $frame.BackColor = [Drawing.Color]::White
+  $frame.Add_Paint({
+    param($s, $e)
+    try {
+      $g = $e.Graphics
+      $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) 7
+      $pen = New-Object Drawing.Pen($script:C_BORDER, 1)
+      $g.DrawPath($pen, $path)
+      $pen.Dispose()
+      $path.Dispose()
+    } catch { }
+  })
+  Set-Round $frame 7
+  $parent.Controls.Add($frame)
+
+  $t = New-Object Windows.Forms.TextBox
+  $t.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9.5)
+  $t.ForeColor = $script:C_TEXT
+  $t.BackColor = [Drawing.Color]::White
+  $t.BorderStyle = 'None'
+  if ($multi) {
+    $t.Multiline = $true
+    $t.ScrollBars = 'Vertical'
+    $t.WordWrap = $true
+    $t.AcceptsReturn = $true
+    $t.Location = New-Object Drawing.Point(9, 7)
+    $tw = $w - 24
+    $th = $h - 16
+    $t.Size = New-Object Drawing.Size($tw, $th)
+  } else {
+    $ty = [int](($h - 21) / 2)
+    $t.Location = New-Object Drawing.Point(9, $ty)
+    $tw2 = $w - 20
+    $t.Size = New-Object Drawing.Size($tw2, 20)
+  }
+  $frame.Controls.Add($t)
+  return $t
+}
+
+function New-Chk($parent, [string]$text, [int]$x, [int]$y) {
+  $k = New-Object Windows.Forms.CheckBox
+  $k.Text = $text
+  $k.AutoSize = $true
+  $k.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
+  $k.ForeColor = $script:C_BODY
+  $k.BackColor = [Drawing.Color]::Transparent
+  $k.Cursor = 'Hand'
+  $k.Location = New-Object Drawing.Point($x, $y)
+  $parent.Controls.Add($k)
+  return $k
+}
+
+# 圆角按钮：主按钮实心蓝、次按钮白底描边、幽灵按钮用于深色头部
+function New-Btn($parent, [string]$text, [int]$x, [int]$y, [int]$w, [int]$h, [string]$kind) {
+  $b = New-Object Windows.Forms.Button
+  $b.Text = $text
+  $b.Location = New-Object Drawing.Point($x, $y)
+  $b.Size = New-Object Drawing.Size($w, $h)
+  $b.FlatStyle = 'Flat'
+  $b.FlatAppearance.BorderSize = 0
+  $b.Cursor = 'Hand'
+  $b.UseVisualStyleBackColor = $false
+
+  switch ($kind) {
+    'primary' {
+      $b.BackColor = $script:C_ACCENT
+      $b.ForeColor = [Drawing.Color]::White
+      $b.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9.5, [Drawing.FontStyle]::Bold)
+      $b.Add_MouseEnter({ $this.BackColor = $script:C_ACC_H })
+      $b.Add_MouseLeave({ $this.BackColor = $script:C_ACCENT })
+    }
+    'ghost' {
+      $b.BackColor = $script:C_GHOST
+      $b.ForeColor = [Drawing.Color]::FromArgb(220, 232, 248)
+      $b.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
+      $b.FlatAppearance.BorderSize = 1
+      $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(52, 74, 112)
+      $b.Add_MouseEnter({ $this.BackColor = $script:C_GHOSTH })
+      $b.Add_MouseLeave({ $this.BackColor = $script:C_GHOST })
+    }
+    default {
+      $b.BackColor = [Drawing.Color]::White
+      $b.ForeColor = $script:C_BODY
+      $b.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
+      $b.FlatAppearance.BorderSize = 1
+      $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(205, 214, 228)
+      $b.Add_MouseEnter({ $this.BackColor = [Drawing.Color]::FromArgb(240, 244, 252) })
+      $b.Add_MouseLeave({ $this.BackColor = [Drawing.Color]::White })
+    }
+  }
+  $b.Tag = @{ Kind = $kind; Bg = $b.BackColor; Fg = $b.ForeColor }
+  $b.Add_EnabledChanged({
+    try {
+      if ($this.Enabled) {
+        $this.BackColor = $this.Tag.Bg
+        $this.ForeColor = $this.Tag.Fg
+      } elseif ($this.Tag.Kind -eq 'primary') {
+        $this.BackColor = [Drawing.Color]::FromArgb(190, 205, 232)
+        $this.ForeColor = [Drawing.Color]::FromArgb(246, 248, 252)
+      } else {
+        $this.BackColor = [Drawing.Color]::FromArgb(240, 243, 248)
+        $this.ForeColor = [Drawing.Color]::FromArgb(176, 186, 200)
+      }
+    } catch { }
+  })
+  $parent.Controls.Add($b)
+  Set-Round $b 8
+  return $b
+}
+
+$pickerSource = @'
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+public class FlatPicker : Control
+{
+    public System.Collections.Generic.List<string> Items = new System.Collections.Generic.List<string>();
+    private int _sel = -1;
+    private bool _hover = false;
+    private ContextMenuStrip _menu;
+
+    public event EventHandler SelectedIndexChanged;
+
+    public FlatPicker()
+    {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                 ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+        Height = 30;
+        BackColor = Color.White;
+        Font = new Font("Microsoft YaHei UI", 9.5f);
+        Cursor = Cursors.Hand;
+    }
+
+    public int SelectedIndex
+    {
+        get { return _sel; }
+        set
+        {
+            if (value == _sel) return;
+            _sel = value;
+            Invalidate();
+            EventHandler h = SelectedIndexChanged;
+            if (h != null) h(this, EventArgs.Empty);
+        }
+    }
+
+    public string SelectedItem
+    {
+        get { return (_sel >= 0 && _sel < Items.Count) ? Items[_sel] : ""; }
+    }
+
+    private static GraphicsPath Round(Rectangle r, int rad)
+    {
+        int d = rad * 2;
+        GraphicsPath p = new GraphicsPath();
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        Graphics g = e.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.Clear(Color.White);
+
+        Rectangle rect = new Rectangle(0, 0, Width - 1, Height - 1);
+        using (GraphicsPath path = Round(rect, 7))
+        using (Pen pen = new Pen(_hover ? Color.FromArgb(47, 107, 255) : Color.FromArgb(214, 222, 235), 1f))
+        {
+            g.DrawPath(pen, path);
+        }
+
+        Color txtColor = Enabled ? Color.FromArgb(15, 23, 42) : Color.FromArgb(172, 180, 192);
+        TextRenderer.DrawText(g, SelectedItem, Font, new Rectangle(11, 0, Width - 34, Height), txtColor,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
+
+        using (Pen pen2 = new Pen(Color.FromArgb(132, 148, 172), 1.6f))
+        {
+            pen2.StartCap = LineCap.Round;
+            pen2.EndCap = LineCap.Round;
+            int cx = Width - 17;
+            int cy = Height / 2 - 1;
+            g.DrawLines(pen2, new Point[] {
+                new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2)
+            });
+        }
+    }
+
+    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        if (!Enabled) return;
+        ShowMenu();
+        base.OnMouseDown(e);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing && _menu != null) { _menu.Dispose(); _menu = null; }
+        base.Dispose(disposing);
+    }
+
+    private void ShowMenu()
+    {
+        if (_menu != null) { _menu.Dispose(); _menu = null; }
+        _menu = new ContextMenuStrip();
+        _menu.Font = Font;
+        _menu.ShowImageMargin = false;
+        _menu.Padding = new Padding(4, 6, 4, 6);
+        _menu.BackColor = Color.White;
+        _menu.Renderer = new FlatMenuRenderer();
+
+        for (int i = 0; i < Items.Count; i++)
+        {
+            ToolStripMenuItem it = new ToolStripMenuItem(Items[i]);
+            it.Tag = i;
+            it.AutoSize = false;
+            it.Height = 30;
+            it.Width = Width - 12;
+            it.Padding = new Padding(6, 4, 6, 4);
+            if (i == _sel) it.Font = new Font(Font, FontStyle.Bold);
+            it.Click += delegate(object s, EventArgs a)
+            {
+                SelectedIndex = (int)((ToolStripMenuItem)s).Tag;
+            };
+            _menu.Items.Add(it);
+        }
+        _menu.Show(this, new Point(0, Height + 2));
+    }
+}
+
+public class FlatMenuColors : ProfessionalColorTable
+{
+    public override Color MenuItemSelected { get { return Color.FromArgb(235, 242, 255); } }
+    public override Color MenuItemBorder { get { return Color.FromArgb(235, 242, 255); } }
+    public override Color ToolStripDropDownBackground { get { return Color.White; } }
+    public override Color ImageMarginGradientBegin { get { return Color.White; } }
+    public override Color ImageMarginGradientMiddle { get { return Color.White; } }
+    public override Color ImageMarginGradientEnd { get { return Color.White; } }
+}
+
+public class FlatMenuRenderer : ToolStripProfessionalRenderer
+{
+    public FlatMenuRenderer() : base(new FlatMenuColors()) { }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = Color.FromArgb(51, 65, 85);
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+    {
+        if (e.Item.Selected)
+        {
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(235, 242, 255)))
+                e.Graphics.FillRectangle(b, new Rectangle(0, 0, e.Item.Width, e.Item.Height));
+        }
+    }
+
+    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+    {
+        using (SolidBrush b = new SolidBrush(Color.White))
+            e.Graphics.FillRectangle(b, e.AffectedBounds);
+    }
+}
+'@
+
+$script:PickerOk = $false
+try {
+  Add-Type -TypeDefinition $pickerSource -ReferencedAssemblies @('System.Windows.Forms', 'System.Drawing') -ErrorAction Stop
+  $script:PickerOk = $true
+} catch { }
+
+# 统一下拉框：编译成功用自绘控件，失败退回系统控件保证能跑
+function New-Picker($parent, [int]$x, [int]$y, [int]$w, [int]$h, [string[]]$items, [int]$sel) {
+  if ($script:PickerOk) {
+    $c = New-Object FlatPicker
+  } else {
+    $c = New-Object Windows.Forms.ComboBox
+    $c.DropDownStyle = 'DropDownList'
+    $c.FlatStyle = 'Flat'
+    $c.BackColor = [Drawing.Color]::White
+    $c.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9.5)
+  }
+  $c.Location = New-Object Drawing.Point($x, $y)
+  $c.Size = New-Object Drawing.Size($w, $h)
+  foreach ($i in $items) { [void]$c.Items.Add($i) }
+  if ($sel -ge 0 -and $sel -lt $items.Count) { $c.SelectedIndex = $sel }
+  $parent.Controls.Add($c)
+  return $c
+}
+
+# ---- 顶部品牌区 -------------------------------------------------------------
 $hdr = New-Object Windows.Forms.Panel
 $hdr.Location = New-Object Drawing.Point(0, 0)
-$hdr.Size = New-Object Drawing.Size(940, 70)
-$hdr.BackColor = $C_PANEL
+$hdr.Size = New-Object Drawing.Size(980, 96)
+$hdr.BackColor = $C_HEAD1
+$hdr.Add_Paint({
+  param($s, $e)
+  try {
+    $g = $e.Graphics
+    $rect = New-Object Drawing.Rectangle(0, 0, [int]$s.Width, [int]$s.Height)
+    $br = New-Object Drawing.Drawing2D.LinearGradientBrush($rect, $script:C_HEAD1, $script:C_HEAD2, 0)
+    $g.FillRectangle($br, $rect)
+    $br.Dispose()
+    $bar = New-Object Drawing.SolidBrush($script:C_ACCENT)
+    $g.FillRectangle($bar, 0, [int]$s.Height - 3, [int]$s.Width, 3)
+    $bar.Dispose()
+  } catch { }
+})
 $form.Controls.Add($hdr)
+
+$logoBox = New-Object Windows.Forms.Panel
+$logoBox.Location = New-Object Drawing.Point(24, 26)
+$logoBox.Size = New-Object Drawing.Size(46, 46)
+$logoBox.BackColor = $C_ACCENT
+$hdr.Controls.Add($logoBox)
+Set-Round $logoBox 12
 
 $logo = New-Object Windows.Forms.Label
 $logo.Text = '↓'
-$logo.Font = New-Object Drawing.Font('Microsoft YaHei UI', 17, [Drawing.FontStyle]::Bold)
+$logo.Font = New-Object Drawing.Font('Microsoft YaHei UI', 18, [Drawing.FontStyle]::Bold)
 $logo.ForeColor = [Drawing.Color]::White
-$logo.BackColor = $C_ACCENT
+$logo.BackColor = [Drawing.Color]::Transparent
 $logo.TextAlign = 'MiddleCenter'
-$logo.Size = New-Object Drawing.Size(36, 36)
-$logo.Location = New-Object Drawing.Point(24, 15)
-$hdr.Controls.Add($logo)
+$logo.Dock = 'Fill'
+$logoBox.Controls.Add($logo)
 
 $lblTitle = New-Object Windows.Forms.Label
-$lblTitle.Text = 'FetchrVidio 视频下载器'
+$lblTitle.Text = 'FetchrVidio  视频下载器'
 $lblTitle.Font = New-Object Drawing.Font('Microsoft YaHei UI', 15, [Drawing.FontStyle]::Bold)
-$lblTitle.ForeColor = $C_TEXT
+$lblTitle.ForeColor = [Drawing.Color]::White
 $lblTitle.BackColor = [Drawing.Color]::Transparent
 $lblTitle.AutoSize = $true
-$lblTitle.Location = New-Object Drawing.Point(70, 12)
+$lblTitle.Location = New-Object Drawing.Point(86, 24)
 $hdr.Controls.Add($lblTitle)
 
 $lblSub = New-Object Windows.Forms.Label
-$lblSub.Text = '粘贴链接 → 选择参数 → 点「开始下载」，全程不用敲命令'
+$lblSub.Text = '粘贴链接 → 选参数 → 开始下载，全程不用敲命令'
 $lblSub.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
-$lblSub.ForeColor = $C_SUB
+$lblSub.ForeColor = [Drawing.Color]::FromArgb(166, 186, 216)
 $lblSub.BackColor = [Drawing.Color]::Transparent
 $lblSub.AutoSize = $true
-$lblSub.Location = New-Object Drawing.Point(72, 42)
+$lblSub.Location = New-Object Drawing.Point(88, 57)
 $hdr.Controls.Add($lblSub)
 
-$btnHelp = New-Object Windows.Forms.Button
-$btnHelp.Text = '使用说明'
-$btnHelp.Size = New-Object Drawing.Size(92, 30)
-$btnHelp.Location = New-Object Drawing.Point(828, 20)
-$btnHelp.FlatStyle = 'System'
-$btnHelp.BackColor = $C_BG
-$hdr.Controls.Add($btnHelp)
+$btnHelp = New-Btn $hdr '使用说明' 856 30 100 32 'ghost'
 
+# ---- 卡片一：粘贴链接 -------------------------------------------------------
+$card1 = New-Card 20 110 940 128
+$form.Controls.Add($card1)
+
+$t1 = New-Cap $card1 '① 粘贴视频链接' 18 14
 $lblUrlCap = New-Object Windows.Forms.Label
-$lblUrlCap.Text = '视频链接（可以一次粘贴多条，每行一条）'
-$lblUrlCap.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9, [Drawing.FontStyle]::Bold)
-$lblUrlCap.ForeColor = $C_TEXT
+$lblUrlCap.Text = '支持 YouTube、B 站、抖音等上千个站点 · 可一次粘贴多条 · 也可把链接直接拖进窗口'
+$lblUrlCap.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8)
+$lblUrlCap.ForeColor = $C_HINT
 $lblUrlCap.BackColor = [Drawing.Color]::Transparent
-$lblUrlCap.AutoSize = $true
-$lblUrlCap.Location = New-Object Drawing.Point(20, 80)
-$form.Controls.Add($lblUrlCap)
+$lblUrlCap.AutoSize = $false
+$lblUrlCap.TextAlign = 'MiddleRight'
+$lblUrlCap.Size = New-Object Drawing.Size(560, 18)
+$lblUrlCap.Location = New-Object Drawing.Point(362, 16)
+$card1.Controls.Add($lblUrlCap)
 
-$txtUrl = New-Object Windows.Forms.TextBox
-$txtUrl.Multiline = $true
-$txtUrl.ScrollBars = 'Vertical'
-$txtUrl.WordWrap = $true
-$txtUrl.AcceptsReturn = $true
-$txtUrl.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9.5)
-$txtUrl.ForeColor = $C_TEXT
-$txtUrl.BackColor = [Drawing.Color]::White
-$txtUrl.BorderStyle = 'FixedSingle'
-$txtUrl.Size = New-Object Drawing.Size(800, 54)
-$txtUrl.Location = New-Object Drawing.Point(20, 100)
-$form.Controls.Add($txtUrl)
+$txtUrl = New-Input $card1 18 42 720 58 $true
 
-$btnPaste = New-Object Windows.Forms.Button
-$btnPaste.Text = '粘贴剪贴板'
-$btnPaste.Size = New-Object Drawing.Size(94, 26)
-$btnPaste.Location = New-Object Drawing.Point(828, 100)
-$btnPaste.FlatStyle = 'System'
-$btnPaste.BackColor = $C_BG
-$form.Controls.Add($btnPaste)
-
-$btnClear = New-Object Windows.Forms.Button
-$btnClear.Text = '清空'
-$btnClear.Size = New-Object Drawing.Size(94, 26)
-$btnClear.Location = New-Object Drawing.Point(828, 130)
-$btnClear.FlatStyle = 'System'
-$btnClear.BackColor = $C_BG
-$form.Controls.Add($btnClear)
+$btnPaste = New-Btn $card1 '粘贴剪贴板' 752 42 172 27 'default'
+$btnPaste.BackColor = [Drawing.Color]::FromArgb(238, 244, 255)
+$btnPaste.ForeColor = $C_ACCENT
+$btnPaste.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9, [Drawing.FontStyle]::Bold)
+$btnPaste.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(196, 214, 250)
+$btnPaste.Tag.Bg = $btnPaste.BackColor
+$btnPaste.Add_MouseEnter({ $this.BackColor = [Drawing.Color]::FromArgb(226, 236, 255) })
+$btnPaste.Add_MouseLeave({ $this.BackColor = [Drawing.Color]::FromArgb(238, 244, 255) })
+$btnClear = New-Btn $card1 '清空' 752 76 172 27 'default'
 
 $lblUrlTip = New-Object Windows.Forms.Label
 $lblUrlTip.Text = '尚未识别到链接'
@@ -320,259 +739,216 @@ $lblUrlTip.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8)
 $lblUrlTip.ForeColor = $C_SUB
 $lblUrlTip.BackColor = [Drawing.Color]::Transparent
 $lblUrlTip.AutoSize = $true
-$lblUrlTip.Location = New-Object Drawing.Point(20, 160)
-$form.Controls.Add($lblUrlTip)
+$lblUrlTip.Location = New-Object Drawing.Point(18, 104)
+$card1.Controls.Add($lblUrlTip)
 
-$grp = New-Object Windows.Forms.GroupBox
-$grp.Text = '下载设置'
-$grp.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
-$grp.ForeColor = $C_TEXT
-$grp.Location = New-Object Drawing.Point(16, 184)
-$grp.Size = New-Object Drawing.Size(908, 346)
-$grp.BackColor = $C_BG
+# ---- 卡片二：下载设置 -------------------------------------------------------
+$grp = New-Card 20 250 940 366
 $form.Controls.Add($grp)
+$t2 = New-Cap $grp '② 下载设置' 18 14
 
-$lblQ = New-Object Windows.Forms.Label
-$lblQ.Text = '画质 / 格式'
-$lblQ.ForeColor = $C_SUB
-$lblQ.BackColor = [Drawing.Color]::Transparent
-$lblQ.AutoSize = $true
-$lblQ.Location = New-Object Drawing.Point(16, 30)
-$grp.Controls.Add($lblQ)
-
-$cboQ = New-Object Windows.Forms.ComboBox
-$cboQ.DropDownStyle = 'DropDownList'
-$cboQ.FlatStyle = 'System'
-$cboQ.Size = New-Object Drawing.Size(320, 26)
-$cboQ.Location = New-Object Drawing.Point(16, 50)
-[void]$cboQ.Items.AddRange(@(
+# 左列
+$lblQ = New-FieldLabel $grp '画质 / 格式' 20 44
+$cboQ = New-Picker $grp 20 64 300 30 @(
   '最佳画质（自动取最高，合并为 MP4）',
   '1080P 及以下（推荐）',
   '720P 及以下（体积更小）',
   '480P 及以下（极小体积）',
   '仅音频 → MP3（体积最小）',
   '仅音频 → 原格式（不转码，音质无损）'
-))
-$cboQ.SelectedIndex = 1
-$grp.Controls.Add($cboQ)
+) 1
 
 $lblQDesc = New-Object Windows.Forms.Label
-$lblQDesc.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8.5)
+$lblQDesc.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8.2)
 $lblQDesc.ForeColor = $C_SUB
 $lblQDesc.BackColor = [Drawing.Color]::Transparent
 $lblQDesc.AutoSize = $false
-$lblQDesc.Size = New-Object Drawing.Size(416, 38)
-$lblQDesc.Location = New-Object Drawing.Point(16, 82)
+$lblQDesc.Size = New-Object Drawing.Size(436, 34)
+$lblQDesc.Location = New-Object Drawing.Point(20, 98)
 $grp.Controls.Add($lblQDesc)
 
-$chkList = New-Object Windows.Forms.CheckBox
-$chkList.Text = '下载整个播放列表（合集 / 多 P）'
-$chkList.ForeColor = $C_TEXT
-$chkList.BackColor = [Drawing.Color]::Transparent
-$chkList.AutoSize = $true
-$chkList.Location = New-Object Drawing.Point(16, 126)
-$grp.Controls.Add($chkList)
+[void](New-Line $grp 20 140 436)
 
-$chkSubs = New-Object Windows.Forms.CheckBox
-$chkSubs.Text = '同时下载字幕（中文优先，保存为 srt）'
-$chkSubs.ForeColor = $C_TEXT
-$chkSubs.BackColor = [Drawing.Color]::Transparent
-$chkSubs.AutoSize = $true
-$chkSubs.Location = New-Object Drawing.Point(16, 154)
-$grp.Controls.Add($chkSubs)
-
-$chkEmbed = New-Object Windows.Forms.CheckBox
-$chkEmbed.Text = '把字幕压进视频文件'
-$chkEmbed.ForeColor = $C_TEXT
-$chkEmbed.BackColor = [Drawing.Color]::Transparent
-$chkEmbed.AutoSize = $true
+$chkList = New-Chk $grp '下载整个播放列表（合集 / 多 P）' 20 148
+$chkSubs = New-Chk $grp '同时下载字幕（中文优先，保存为 srt）' 20 174
+$chkEmbed = New-Chk $grp '把字幕压进视频文件' 38 200
 $chkEmbed.Enabled = $false
-$chkEmbed.Location = New-Object Drawing.Point(34, 182)
-$grp.Controls.Add($chkEmbed)
+$chkMeta = New-Chk $grp '嵌入封面与作者信息' 20 226
 
-$chkMeta = New-Object Windows.Forms.CheckBox
-$chkMeta.Text = '嵌入封面与作者信息'
-$chkMeta.ForeColor = $C_TEXT
-$chkMeta.BackColor = [Drawing.Color]::Transparent
-$chkMeta.AutoSize = $true
-$chkMeta.Location = New-Object Drawing.Point(16, 210)
-$grp.Controls.Add($chkMeta)
+[void](New-Line $grp 20 256 436)
 
-$lblCookie = New-Object Windows.Forms.Label
-$lblCookie.Text = '浏览器 Cookie（登录 / 会员清晰度才需要）'
-$lblCookie.ForeColor = $C_SUB
-$lblCookie.BackColor = [Drawing.Color]::Transparent
-$lblCookie.AutoSize = $true
-$lblCookie.Location = New-Object Drawing.Point(16, 246)
-$grp.Controls.Add($lblCookie)
+$lblCookie = New-FieldLabel $grp '浏览器 Cookie（登录态 / 会员清晰度才需要）' 20 264
+$cboCookie = New-Picker $grp 20 284 200 30 @('不使用（公开视频）', 'Chrome', 'Edge', 'Firefox') 0
 
-$cboCookie = New-Object Windows.Forms.ComboBox
-$cboCookie.DropDownStyle = 'DropDownList'
-$cboCookie.FlatStyle = 'System'
-$cboCookie.Size = New-Object Drawing.Size(220, 26)
-$cboCookie.Location = New-Object Drawing.Point(16, 266)
-[void]$cboCookie.Items.AddRange(@('不使用（公开视频）', 'Chrome', 'Edge', 'Firefox'))
-$cboCookie.SelectedIndex = 0
-$grp.Controls.Add($cboCookie)
+$chkCompat = New-Chk $grp '优先 H.264 画面（推荐，自带播放器也能播；关掉则取最高编码）' 20 320
 
-$lblOut = New-Object Windows.Forms.Label
-$lblOut.Text = '保存位置'
-$lblOut.ForeColor = $C_SUB
-$lblOut.BackColor = [Drawing.Color]::Transparent
-$lblOut.AutoSize = $true
-$lblOut.Location = New-Object Drawing.Point(452, 30)
-$grp.Controls.Add($lblOut)
-
-$txtOut = New-Object Windows.Forms.TextBox
+# 右列
+$lblOut = New-FieldLabel $grp '保存位置' 484 44
+$txtOut = New-Input $grp 484 64 332 30 $false
 $txtOut.Text = $OutHome
-$txtOut.ForeColor = $C_TEXT
-$txtOut.BackColor = [Drawing.Color]::White
-$txtOut.BorderStyle = 'FixedSingle'
-$txtOut.Size = New-Object Drawing.Size(348, 25)
-$txtOut.Location = New-Object Drawing.Point(452, 50)
-$grp.Controls.Add($txtOut)
-
-$btnOut = New-Object Windows.Forms.Button
-$btnOut.Text = '浏览...'
-$btnOut.Size = New-Object Drawing.Size(80, 27)
-$btnOut.Location = New-Object Drawing.Point(808, 49)
-$btnOut.FlatStyle = 'System'
-$btnOut.BackColor = $C_BG
-$grp.Controls.Add($btnOut)
+$btnOut = New-Btn $grp '浏览...' 822 63 94 30 'default'
 
 $lblOutTip = New-Object Windows.Forms.Label
 $lblOutTip.Text = '默认为程序目录下的 output 文件夹，可改成任意盘符'
-$lblOutTip.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.5)
+$lblOutTip.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.8)
 $lblOutTip.ForeColor = $C_HINT
 $lblOutTip.BackColor = [Drawing.Color]::Transparent
 $lblOutTip.AutoSize = $true
-$lblOutTip.Location = New-Object Drawing.Point(452, 80)
+$lblOutTip.Location = New-Object Drawing.Point(484, 96)
 $grp.Controls.Add($lblOutTip)
 
-$lblTpl = New-Object Windows.Forms.Label
-$lblTpl.Text = '文件名模板'
-$lblTpl.ForeColor = $C_SUB
-$lblTpl.BackColor = [Drawing.Color]::Transparent
-$lblTpl.AutoSize = $true
-$lblTpl.Location = New-Object Drawing.Point(452, 106)
-$grp.Controls.Add($lblTpl)
+[void](New-Line $grp 484 118 432)
 
-$txtTpl = New-Object Windows.Forms.TextBox
-$txtTpl.Text = '%(title)s.%(ext)s'
-$txtTpl.ForeColor = $C_TEXT
-$txtTpl.BackColor = [Drawing.Color]::White
-$txtTpl.BorderStyle = 'FixedSingle'
-$txtTpl.Size = New-Object Drawing.Size(436, 25)
-$txtTpl.Location = New-Object Drawing.Point(452, 126)
-$grp.Controls.Add($txtTpl)
+$lblTpl = New-FieldLabel $grp '文件名模板' 484 126
+$txtTpl = New-Input $grp 484 146 436 30 $false
+$txtTpl.Text = '%(title)s.%(ext)s' 
 
 $lblTplTip = New-Object Windows.Forms.Label
-$lblTplTip.Text = '可用：%(title)s 标题  %(id)s 编号  %(uploader)s 作者  %(ext)s 扩展名'
-$lblTplTip.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.5)
+$lblTplTip.Text = '可用：%(title)s 标题　%(id)s 编号　%(uploader)s 作者　%(ext)s 扩展名'
+$lblTplTip.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.8)
 $lblTplTip.ForeColor = $C_HINT
 $lblTplTip.BackColor = [Drawing.Color]::Transparent
 $lblTplTip.AutoSize = $true
-$lblTplTip.Location = New-Object Drawing.Point(452, 156)
+$lblTplTip.Location = New-Object Drawing.Point(484, 178)
 $grp.Controls.Add($lblTplTip)
 
-$lblJobs = New-Object Windows.Forms.Label
-$lblJobs.Text = '分片并发（提速，受站点限制）'
-$lblJobs.ForeColor = $C_SUB
-$lblJobs.BackColor = [Drawing.Color]::Transparent
-$lblJobs.AutoSize = $true
-$lblJobs.Location = New-Object Drawing.Point(452, 184)
-$grp.Controls.Add($lblJobs)
+[void](New-Line $grp 484 200 432)
 
-$cboJobs = New-Object Windows.Forms.ComboBox
-$cboJobs.DropDownStyle = 'DropDownList'
-$cboJobs.FlatStyle = 'System'
-$cboJobs.Size = New-Object Drawing.Size(150, 26)
-$cboJobs.Location = New-Object Drawing.Point(452, 204)
-[void]$cboJobs.Items.AddRange(@('自动（推荐）', '1 线程（最稳）', '4 线程', '8 线程', '16 线程（最快）'))
-$cboJobs.SelectedIndex = 0
-$grp.Controls.Add($cboJobs)
+$lblJobs = New-FieldLabel $grp '分片并发（提速，受站点限制）' 484 208
+$cboJobs = New-Picker $grp 484 228 170 30 @('自动（推荐）', '1 线程（最稳）', '4 线程', '8 线程', '16 线程（最快）') 0
 
-$chkOpen = New-Object Windows.Forms.CheckBox
-$chkOpen.Text = '下载完成后打开所在文件夹'
-$chkOpen.ForeColor = $C_TEXT
-$chkOpen.BackColor = [Drawing.Color]::Transparent
-$chkOpen.AutoSize = $true
+$chkOpen = New-Chk $grp '下载完成后打开所在文件夹' 484 270
 $chkOpen.Checked = $true
-$chkOpen.Location = New-Object Drawing.Point(452, 242)
-$grp.Controls.Add($chkOpen)
 
 $lblNote = New-Object Windows.Forms.Label
-$lblNote.Text = '仅下载你拥有版权或已获授权的内容，并遵守平台条款。'
-$lblNote.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.5)
+$lblNote.Text = '仅下载你拥有版权或已获授权的内容，并遵守平台服务条款。'
+$lblNote.Font = New-Object Drawing.Font('Microsoft YaHei UI', 7.8)
 $lblNote.ForeColor = $C_HINT
 $lblNote.BackColor = [Drawing.Color]::Transparent
 $lblNote.AutoSize = $false
-$lblNote.Size = New-Object Drawing.Size(436, 30)
-$lblNote.Location = New-Object Drawing.Point(452, 274)
+$lblNote.Size = New-Object Drawing.Size(436, 34)
+$lblNote.Location = New-Object Drawing.Point(484, 302)
 $grp.Controls.Add($lblNote)
+
+# ---- 卡片三：运行日志 -------------------------------------------------------
+$card3 = New-Card 20 628 940 112
+$form.Controls.Add($card3)
+$t3 = New-Cap $card3 '③ 运行日志' 18 12
 
 $logBox = New-Object Windows.Forms.RichTextBox
 $logBox.ReadOnly = $true
-$logBox.BorderStyle = 'FixedSingle'
-$logBox.BackColor = [Drawing.Color]::FromArgb(253, 253, 254)
-$logBox.ForeColor = [Drawing.Color]::FromArgb(70, 78, 88)
-$logBox.Font = New-Object Drawing.Font('Consolas', 8.5)
-$logBox.Size = New-Object Drawing.Size(908, 104)
-$logBox.Location = New-Object Drawing.Point(16, 538)
-$logBox.Text = '就绪。粘贴链接后点右下角「开始下载」；下载高清视频时会先分别取画面与音轨再合并，请耐心等待。'
-$form.Controls.Add($logBox)
+$logBox.BorderStyle = 'None'
+$logBox.BackColor = [Drawing.Color]::FromArgb(251, 252, 254)
+$logBox.ForeColor = [Drawing.Color]::FromArgb(71, 85, 105)
+$logBox.Font = New-Object Drawing.Font('Consolas', 8.6)
+$logBox.Size = New-Object Drawing.Size(904, 66)
+$logBox.Location = New-Object Drawing.Point(18, 36)
+$logBox.Text = '就绪。粘贴链接后点右下角「开始下载」；高清视频会先分别取画面与音轨再合并，稍等即可。'
+$card3.Controls.Add($logBox)
+Set-Round $logBox 6
 
+# ---- 底栏 -------------------------------------------------------------------
 $footer = New-Object Windows.Forms.Panel
-$footer.Location = New-Object Drawing.Point(0, 652)
-$footer.Size = New-Object Drawing.Size(940, 54)
+$footer.Location = New-Object Drawing.Point(0, 752)
+$footer.Size = New-Object Drawing.Size(980, 48)
 $footer.BackColor = $C_PANEL
+$footer.Add_Paint({
+  param($s, $e)
+  try {
+    $pen = New-Object Drawing.Pen($script:C_LINE, 1)
+    $e.Graphics.DrawLine($pen, 0, 0, [int]$s.Width, 0)
+    $pen.Dispose()
+  } catch { }
+})
 $form.Controls.Add($footer)
 
+# 进度条自己画（系统进度条是绿色方块，和整体配色不搭）
 $pb = New-Object Windows.Forms.ProgressBar
-$pb.Location = New-Object Drawing.Point(20, 10)
-$pb.Size = New-Object Drawing.Size(540, 14)
 $pb.Minimum = 0
 $pb.Maximum = 100
 $pb.Value = 0
+$pb.Size = New-Object Drawing.Size(560, 8)
+$pb.Visible = $false
 $footer.Controls.Add($pb)
+
+$script:lastPct = 0
+$script:marqOff = 0
+
+$pbHost = New-Object Windows.Forms.Panel
+$pbHost.Location = New-Object Drawing.Point(20, 12)
+$pbHost.Size = New-Object Drawing.Size(560, 8)
+$pbHost.BackColor = [Drawing.Color]::Transparent
+$pbHost.Add_Paint({
+  param($s, $e)
+  try {
+    $g = $e.Graphics
+    $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $w = [int]$s.Width
+    $h = [int]$s.Height
+    $track = New-RoundPath $w $h 4
+    $br = New-Object Drawing.SolidBrush($script:C_TRACK)
+    $g.FillPath($br, $track)
+    $br.Dispose()
+    $track.Dispose()
+
+    if ($script:pb.Style -eq 'Marquee') {
+      $segW = [int]($w * 0.26)
+      $x = ([int]$script:marqOff % ($w + $segW)) - $segW
+      if ($x -lt 0) { $x = 0 }
+      if (($x + $segW) -gt $w) { $segW = $w - $x }
+      if ($segW -gt 2) {
+        $seg = New-RoundPath $segW $h 4 $x 0
+        $b2 = New-Object Drawing.SolidBrush($script:C_ACCENT)
+        $g.FillPath($b2, $seg)
+        $b2.Dispose()
+        $seg.Dispose()
+      }
+    } elseif ([int]$script:pb.Value -gt 0) {
+      $pct = [int]$script:pb.Value
+      if ($pct -gt 100) { $pct = 100 }
+      $fw = [int]($w * $pct / 100)
+      if ($fw -lt 6) { $fw = 6 }
+      $fill = New-RoundPath $fw $h 4
+      $b3 = New-Object Drawing.SolidBrush($script:C_ACCENT)
+      $g.FillPath($b3, $fill)
+      $b3.Dispose()
+      $fill.Dispose()
+    }
+  } catch { }
+})
+$footer.Controls.Add($pbHost)
 
 $lblStatus = New-Object Windows.Forms.Label
 $lblStatus.Text = '就绪'
-$lblStatus.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8.5)
+$lblStatus.Font = New-Object Drawing.Font('Microsoft YaHei UI', 8.6)
 $lblStatus.ForeColor = $C_SUB
 $lblStatus.BackColor = [Drawing.Color]::Transparent
 $lblStatus.AutoSize = $false
-$lblStatus.Size = New-Object Drawing.Size(540, 17)
-$lblStatus.Location = New-Object Drawing.Point(20, 30)
+$lblStatus.Size = New-Object Drawing.Size(580, 18)
+$lblStatus.Location = New-Object Drawing.Point(20, 24)
 $footer.Controls.Add($lblStatus)
 
-$btnStart = New-Object Windows.Forms.Button
-$btnStart.Text = '开始下载'
-$btnStart.Size = New-Object Drawing.Size(112, 38)
-$btnStart.Location = New-Object Drawing.Point(580, 8)
-$btnStart.FlatStyle = 'Flat'
-$btnStart.FlatAppearance.BorderSize = 0
-$btnStart.BackColor = $C_ACCENT
-$btnStart.ForeColor = [Drawing.Color]::White
-$btnStart.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9.5, [Drawing.FontStyle]::Bold)
-$footer.Controls.Add($btnStart)
-
-$btnStop = New-Object Windows.Forms.Button
-$btnStop.Text = '停止'
-$btnStop.Size = New-Object Drawing.Size(96, 38)
-$btnStop.Location = New-Object Drawing.Point(700, 8)
-$btnStop.FlatStyle = 'System'
-$btnStop.BackColor = $C_BG
+$btnStart = New-Btn $footer '开始下载' 620 6 132 36 'primary'
+$btnStop = New-Btn $footer '停止' 760 6 64 36 'default'
 $btnStop.Enabled = $false
-$footer.Controls.Add($btnStop)
+$btnOpenOut = New-Btn $footer '打开输出目录' 832 6 128 36 'default'
 
-$btnOpenOut = New-Object Windows.Forms.Button
-$btnOpenOut.Text = '打开输出目录'
-$btnOpenOut.Size = New-Object Drawing.Size(120, 38)
-$btnOpenOut.Location = New-Object Drawing.Point(804, 8)
-$btnOpenOut.FlatStyle = 'System'
-$btnOpenOut.BackColor = $C_BG
-$footer.Controls.Add($btnOpenOut)
+# 进度条重绘：下载时 120ms 刷新一次百分比 / 走马灯
+$paintTimer = New-Object Windows.Forms.Timer
+$paintTimer.Interval = 120
+$paintTimer.Add_Tick({
+  try {
+    if ($script:pb.Style -eq 'Marquee') {
+      $script:marqOff = $script:marqOff + 10
+      $script:pbHost.Invalidate()
+    } elseif ($script:lastPct -ne [int]$script:pb.Value) {
+      $script:lastPct = [int]$script:pb.Value
+      $script:pbHost.Invalidate()
+    }
+  } catch { }
+})
+$script:pbHost = $pbHost
+$paintTimer.Start()
 
 # ---------------------------------------------------------------- 逻辑
 
@@ -620,6 +996,7 @@ function Save-Cfg {
       'subs='        + [string]([int]$chkSubs.Checked),
       'embedsubs='   + [string]([int]$chkEmbed.Checked),
       'meta='        + [string]([int]$chkMeta.Checked),
+      'compat='      + [string]([int]$chkCompat.Checked),
       'openfolder='  + [string]([int]$chkOpen.Checked)
     )
     Set-Content -LiteralPath $CfgFile -Value $lines -Encoding UTF8
@@ -637,6 +1014,7 @@ function Apply-Cfg {
     if ($cfg['subs'])       { $chkSubs.Checked  = ($cfg['subs'] -eq '1') }
     if ($cfg['embedsubs'])  { $chkEmbed.Checked = ($cfg['embedsubs'] -eq '1') }
     if ($cfg['meta'])       { $chkMeta.Checked  = ($cfg['meta'] -eq '1') }
+    if ($cfg['compat'])     { $chkCompat.Checked = ($cfg['compat'] -eq '1') }
     if ($cfg['openfolder']) { $chkOpen.Checked  = ($cfg['openfolder'] -eq '1') }
   } catch { }
 }
@@ -652,6 +1030,93 @@ function Clear-Events {
   $script:bridge = $null
 }
 
+# ---- 下载后的编码体检 -------------------------------------------------------
+# 部分站点最高画质是 AV1 / VP9，Windows 自带播放器没有这两种解码器，
+# 打开就变成「只有声音没画面」。这里检测出来并支持一键转成 H.264。
+
+function Get-NewestMedia([string]$dir) {
+  $exts = @('.mp4', '.mkv', '.webm', '.mov', '.flv', '.avi', '.ts')
+  return (Get-ChildItem $dir -File -ErrorAction SilentlyContinue |
+          Where-Object { $exts -contains $_.Extension.ToLower() } |
+          Sort-Object LastWriteTime -Descending | Select-Object -First 1)
+}
+
+function Get-VideoCodec([string]$path) {
+  $probe = Join-Path $BinDir 'ffprobe.exe'
+  if (-not (Test-Path $probe)) { return '' }
+  try {
+    $r = & $probe -v error -select_streams 'v:0' -show_entries 'stream=codec_name' -of 'default=nw=1:nk=1' $path 2>$null
+    return ([string]($r | Select-Object -First 1)).Trim()
+  } catch { return '' }
+}
+
+function Convert-ToH264($file) {
+  if (-not (Test-Path $Ffmpeg)) { return }
+  $dst = [IO.Path]::Combine($file.DirectoryName,
+           ([IO.Path]::GetFileNameWithoutExtension($file.Name) + '_h264.mp4'))
+  $psi = New-Object Diagnostics.ProcessStartInfo
+  $psi.FileName = $Ffmpeg
+  $psi.Arguments = '-y -v error -i ' + (Quote-Arg $file.FullName) +
+    ' -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -c:a copy -movflags +faststart ' +
+    (Quote-Arg $dst)
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  $proc = New-Object Diagnostics.Process
+  $proc.StartInfo = $psi
+
+  $lblStatus.ForeColor = $C_SUB
+  $lblStatus.Text = '正在转换为 H.264，画面可播（大文件需要等一会儿）...'
+  $pb.Style = 'Marquee'
+  $pb.MarqueeAnimationSpeed = 30
+  $logBox.AppendText('正在转换：' + $file.Name + ' -> ' + [IO.Path]::GetFileName($dst) + "`r`n")
+
+  $ok = $false
+  try {
+    if ($proc.Start()) {
+      while (-not $proc.HasExited) {
+        [Windows.Forms.Application]::DoEvents()
+        Start-Sleep -Milliseconds 150
+      }
+      $ok = ($proc.ExitCode -eq 0 -and (Test-Path $dst))
+    }
+  } catch { }
+
+  $pb.Style = 'Blocks'
+  $pb.MarqueeAnimationSpeed = 0
+  $pb.Value = 100
+  if ($ok) {
+    $mb = [Math]::Round((Get-Item $dst).Length / 1MB, 1)
+    $lblStatus.Text = '已转换完成 · ' + [IO.Path]::GetFileName($dst) + "（$mb MB）"
+    $lblStatus.ForeColor = $C_OK
+    $logBox.AppendText('转换完成：' + [IO.Path]::GetFileName($dst) + "`r`n")
+  } else {
+    $lblStatus.Text = '转换失败 · 可改用 VLC / PotPlayer 播放原文件'
+    $lblStatus.ForeColor = $C_ERR
+    $logBox.AppendText('转换失败，原文件保持不动。' + "`r`n")
+  }
+}
+
+function Test-CodecCompat([string]$dir) {
+  if (-not (Test-Path $dir)) { return }
+  $f = Get-NewestMedia $dir
+  if (-not $f) { return }
+  $codec = Get-VideoCodec $f.FullName
+  if (-not $codec) { return }
+  # ffprobe 对 AV1 报 av1，对 VP9 报 vp9；兼容新旧写法
+  if ($codec -notmatch '^(av1|av01|vp9|vp09)$') { return }
+
+  $label = if ($codec -match '^av') { 'AV1' } else { 'VP9' }
+  $lblStatus.Text = "完成，但画面是 $label 编码 · Windows 播放器可能只出声音"
+  $lblStatus.ForeColor = $C_ERR
+  $logBox.AppendText("提示：$($f.Name) 的画面编码是 $label，Windows 自带播放器没有该解码器，" +
+    "会表现为只有声音没有画面。`r`n")
+
+  $msg = "这个文件的画面是 $label 编码，Windows 自带播放器（电影和电视）解不出来，所以只有声音没有画面。`r`n`r`n" +
+         "文件：$($f.Name)`r`n`r`n是否立即转换成 H.264？转换后任何播放器都能正常播放，画质基本无损，体积会略大。"
+  $r = [Windows.Forms.MessageBox]::Show($msg, '画面编码不兼容', 'YesNo', 'Warning')
+  if ($r -eq [Windows.Forms.DialogResult]::Yes) { Convert-ToH264 $f }
+}
+
 function Complete-Download([int]$code) {
   Clear-Events
   $script:running  = $false
@@ -665,9 +1130,10 @@ function Complete-Download([int]$code) {
     $pb.Value = 100
     $lblStatus.Text = '全部完成 · 文件已保存到输出目录'
     $lblStatus.ForeColor = $C_OK
+    $okDir = $txtOut.Text.Trim()
+    Test-CodecCompat $okDir
     if ($chkOpen.Checked) {
-      $dir = $txtOut.Text.Trim()
-      if (Test-Path $dir) { Start-Process explorer.exe $dir }
+      if (Test-Path $okDir) { Start-Process explorer.exe $okDir }
     }
   } else {
     $lblStatus.Text = "结束（退出码 $code）· 部分链接可能失败，请看上方日志"
@@ -709,7 +1175,7 @@ function Start-Download {
   $box  = @('', 'chrome', 'edge', 'firefox')[[Math]::Max(0, [Math]::Min(3, $cboCookie.SelectedIndex))]
   $frag = @(0, 1, 4, 8, 16)[[Math]::Max(0, [Math]::Min(4, $cboJobs.SelectedIndex))]
 
-  $argv = New-DownloadArgs -Urls $urls -BinDir $BinDir -Quality $q `
+  $argv = New-DownloadArgs -Urls $urls -BinDir $BinDir -Quality $q -Compat:($chkCompat.Checked) `
     -Playlist:($chkList.Checked) -Subs:($chkSubs.Checked) -EmbedSubs:($chkEmbed.Checked) `
     -Meta:($chkMeta.Checked) -CookieBrowser $box -Fragments $frag -Template $tpl -OutDir $outDir
 
@@ -790,8 +1256,18 @@ $script:timer.Add_Tick({
       $p = [double]$matches[1]
       if ($p -ge 0 -and $p -le 100) { $pb.Value = [int]$p }
       $lblStatus.Text = ('下载中 ' + [Math]::Round($p, 1) + '%')
+    } elseif ($last -match '^\[Merger\]') {
+      $lblStatus.Text = '正在合并画面与音轨，生成最终文件...'
+    } elseif ($last -match '^\[ExtractAudio\]') {
+      $lblStatus.Text = '正在提取音轨...'
+    } elseif ($last -match '^\[VideoConvertor\]|^\[VideoRemuxer\]') {
+      $lblStatus.Text = '正在转换视频封装...'
+    } elseif ($last -match '^\[Metadata\]') {
+      $lblStatus.Text = '正在写入封面与元信息...'
+    } elseif ($last -match '^\[youtube') {
+      $lblStatus.Text = '已解析站点信息，准备开始下载...'
     } elseif ($last -match '^\[(\w+)\]') {
-      $lblStatus.Text = $last.Trim()
+      $lblStatus.Text = ('处理中：' + $last.Trim())
     }
   }
 
@@ -954,7 +1430,7 @@ try {
 } catch { }
 if ($appliedDpi -ge 144) {
   # 200% 及以上：基础布局在窄屏上会偏挤，允许窗体随内容拉伸
-  $form.MinimumSize = New-Object Drawing.Size(940, 706)
+  $form.MinimumSize = New-Object Drawing.Size(940, 726)
 }
 
 [void]$form.ShowDialog()

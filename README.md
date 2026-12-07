@@ -1,10 +1,11 @@
-# FetchrVidio — yt-dlp + FFmpeg 一键安装整合包
+﻿# FetchrVidio — yt-dlp + FFmpeg 一键安装整合包
 
 把 [yt-dlp](https://github.com/yt-dlp/yt-dlp) 和 [FFmpeg](https://ffmpeg.org/) 打包成一个**双击即装的 Windows 图形安装程序**：自带运行时、不需要 Python、不需要管理员权限、安装目录随便放（D 盘、移动硬盘都行）。
 
 装完就是一个**图形下载器**：粘贴链接 → 选画质 → 点「开始下载」，全程不用碰命令行。
 
 - 图形界面：自动填入剪贴板链接、画质下拉菜单、实时进度与日志、批量链接、播放列表、字幕、Cookie、自定义目录
+- 默认优先 H.264，避开 AV1 / VP9 在 Windows 自带播放器里「只有声音没画面」的坑
 - 安装包：单个 `.exe`，双击弹向导，勾选组件 → 下一步 → 完事
 - 便携版：`.zip` 解压即用，整个文件夹扔 U 盘带走
 - 核心零限制：yt-dlp 是 Unlicense 公有领域授权，无广告、无水印、无下载次数、无画质锁
