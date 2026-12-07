@@ -268,9 +268,10 @@ $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object Drawing.Size(980, 800)
 $form.StartPosition = 'Manual'          # 位置由缩放引擎按当前屏幕工作区计算
-$form.FormBorderStyle = 'FixedSingle'   # 尺寸只由缩放档位决定，避免手工拉伸出大片留白
-$form.MaximizeBox = $false
-$form.AutoScroll = $true                # 放大到超过屏幕时给滚动条，不裁掉内容
+$form.FormBorderStyle = 'Sizable'       # 可拖拽改大小、可最大化，内容随客户区等比重排
+$form.MaximizeBox = $true
+$form.MinimumSize = New-Object Drawing.Size(566, 494)   # 约 55% 内容 + 边框，再小就挤成一团
+$form.AutoScroll = $false               # 内容永远按客户区等比缩放，不需要滚动条
 $form.BackColor = $C_BG
 $form.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
 $form.AllowDrop = $true
@@ -338,8 +339,16 @@ function Save-UiBaseline {
     $c = $stack.Pop()
     if (-not $c) { continue }
     $f = $c.Font
+    $par = $c.Parent
+    $pw = [int]$form.ClientSize.Width
+    $ph = [int]$form.ClientSize.Height
+    if ($par -and -not [object]::ReferenceEquals($par, $form)) {
+      $pw = [int]$par.ClientSize.Width
+      $ph = [int]$par.ClientSize.Height
+    }
     [void]$script:UiItems.Add(@{
       Ctl = $c; X = $c.Left; Y = $c.Top; W = $c.Width; H = $c.Height
+      PW = $pw; PH = $ph
       FSize = $f.Size; FName = $f.FontFamily.Name; FStyle = $f.Style
       Dock = [string]$c.Dock; AutoSize = $c.AutoSize
     })
@@ -358,6 +367,10 @@ function Invoke-UiScale([double]$s) {
   $oldFonts = $script:UiFonts
   $script:UiFonts = New-Object System.Collections.ArrayList
 
+  # 布局可用区域：窗口比内容大时内容居中（两侧留白），只有内容更大时才靠滚动条
+  $boxW = [math]::Max([int]$form.ClientSize.Width,  [int][math]::Round($script:BASE_W * $s))
+  $boxH = [math]::Max([int]$form.ClientSize.Height, [int][math]::Round($script:BASE_H * $s))
+
   foreach ($b in $script:UiItems) {
     $c = $b.Ctl
     if (-not $c) { continue }
@@ -368,19 +381,43 @@ function Invoke-UiScale([double]$s) {
       [void]$script:UiFonts.Add($nf)
       $c.Font = $nf
 
-      $x = [int][math]::Round($b.X * $s)
       $y = [int][math]::Round($b.Y * $s)
       $w = [int][math]::Round($b.W * $s); if ($w -lt 1) { $w = 1 }
       $h = [int][math]::Round($b.H * $s); if ($h -lt 1) { $h = 1 }
 
+      $par = $c.Parent
+      $isForm = ($par -and [object]::ReferenceEquals($par, $form))
+      if ($isForm) { $pNewW = $boxW; $pNewH = $boxH }
+      elseif ($par) { $pNewW = [int]$par.ClientSize.Width; $pNewH = [int]$par.ClientSize.Height }
+      else { $pNewW = $w; $pNewH = $h }
+
+      # 父容器比内容块宽出来的部分：用来把内容居中，两侧留白对称
+      $innerDx = [int][math]::Round(($pNewW - $b.PW * $s) / 2)
+      if ($innerDx -lt 0) { $innerDx = 0 }
+
+      # 通栏容器（顶部品牌区 980 / 底栏 980）：宽度跟着窗口走，里面的内容仍居中在内容块上
+      $full = ($b.W -ge $script:BASE_W - 1)
+      if ($full -and $isForm) {
+        $x = 0
+        $w = $pNewW
+        # 贴底的通栏（底栏）钉在窗口最下方，窗口拉高时不会悬在半空
+        if (($b.Y + $b.H) -ge ($script:BASE_H - 1)) { $y = $pNewH - $h }
+      } else {
+        $x = $innerDx + [int][math]::Round($b.X * $s)
+      }
+      if ($x -lt 0) { $x = 0 }
+      if ($y -lt 0) { $y = 0 }
+
       if ($b.Dock -eq 'Top' -or $b.Dock -eq 'Bottom') {
         $c.Height = $h
+        $c.Left = $x
       } elseif ($b.Dock -eq 'Left' -or $b.Dock -eq 'Right') {
         $c.Width = $w
+        $c.Top = $y
       } elseif ($b.Dock -eq 'Fill') {
         # 尺寸由容器决定，只跟随父级
       } else {
-        if (-not $b.AutoSize) { $c.Size = New-Object Drawing.Size($w, $h) }
+        if ($full -or -not $b.AutoSize) { $c.Size = New-Object Drawing.Size($w, $h) }
         $c.Location = New-Object Drawing.Point($x, $y)
       }
 
@@ -447,23 +484,21 @@ function Set-Zoom {
   $script:zoom = $s
   $script:zoomLock = $true
   try {
-    Invoke-UiScale $s
+    if ($form.WindowState -ne [Windows.Forms.FormWindowState]::Normal) {
+      # 从最大化 / 全屏状态点缩放按钮：先退回普通窗口，否则尺寸改了也看不出来
+      $form.WindowState = [Windows.Forms.FormWindowState]::Normal
+    }
     if (-not $NoSize) {
       $wa = Get-UiWorkArea
-      $cw = [int][math]::Round($script:BASE_W * $s)
-      $ch = [int][math]::Round($script:BASE_H * $s)
       $maxW = [math]::Max(560, $wa.Width - 20)
       $maxH = [math]::Max(420, $wa.Height - 56)
-      $contentW = $cw; $contentH = $ch
-      if ($cw -gt $maxW) { $cw = $maxW }
-      if ($ch -gt $maxH) { $ch = $maxH }
-      # 先把滚动范围清零，避免旧值让 WinForms 把滚动条宽度算进客户区
-      $form.AutoScrollMinSize = New-Object Drawing.Size(0, 0)
+      # 窗口不能比屏幕还大（没有滚动条兜底），比例到「刚好铺满」就封顶
+      if ($script:BASE_W * $s -gt $maxW) { $s = [math]::Round($maxW / [double]$script:BASE_W, 3) }
+      if ($script:BASE_H * $s -gt $maxH) { $s = [math]::Round($maxH / [double]$script:BASE_H, 3) }
+      $script:zoom = $s
+      $cw = [int][math]::Round($script:BASE_W * $s)
+      $ch = [int][math]::Round($script:BASE_H * $s)
       $form.ClientSize = New-Object Drawing.Size($cw, $ch)
-      if ($contentW -gt $cw + 1 -or $contentH -gt $ch + 1) {
-        # 放大到装不下时才启用滚动，别裁掉内容
-        $form.AutoScrollMinSize = New-Object Drawing.Size($contentW, $contentH)
-      }
       # 居中；窗口比屏幕还大（放大到超过分辨率）时贴住屏幕左上角，别跑出可视区
       $nx = $wa.Left + [int](($wa.Width - $form.Width) / 2)
       $ny = $wa.Top + [int](($wa.Height - $form.Height) / 2)
@@ -471,13 +506,38 @@ function Set-Zoom {
       if ($ny -lt $wa.Top) { $ny = $wa.Top }
       $form.Location = New-Object Drawing.Point($nx, $ny)
     }
+    Invoke-UiScale $s
   } finally { $script:zoomLock = $false }
   try { $lblZoom.Text = [string]([int][math]::Round($s * 100)) + '%' } catch { }
   Write-UiDbg ("zoom=" + $s + " client=" + $form.ClientSize.Width + "x" + $form.ClientSize.Height)
 }
 
+# 用户拖拽窗口边缘 / 最大化时：按新的客户区反推缩放，界面始终完整铺满窗口
+function Sync-UiToWindow {
+  if ($script:zoomLock) { return }
+  if ($form.WindowState -eq [Windows.Forms.FormWindowState]::Minimized) { return }
+  $cw = [int]$form.ClientSize.Width
+  $ch = [int]$form.ClientSize.Height
+  if ($cw -lt 200 -or $ch -lt 200) { return }
+  $s = [math]::Min($cw / [double]$script:BASE_W, $ch / [double]$script:BASE_H)
+  if ($s -lt 0.5) { $s = 0.5 }
+  if ($s -gt 2.4) { $s = 2.4 }
+  $script:zoom = $s
+  $script:zoomLock = $true
+  try {
+    Invoke-UiScale $s
+  } finally { $script:zoomLock = $false }
+  try { $lblZoom.Text = [string]([int][math]::Round($s * 100)) + '%' } catch { }
+  Write-UiDbg ("sync=" + $cw + "x" + $ch + " -> zoom=" + $s)
+}
+
 # 按档位放大 / 缩小（+1 放大，-1 缩小）
 function Step-Zoom([int]$dir) {
+  if ($form.WindowState -ne [Windows.Forms.FormWindowState]::Normal) {
+    # 最大化状态点快捷键：先回到「刚好铺满」，再继续按档位调
+    Set-Zoom (Get-FitZoom)
+    return
+  }
   $cur = [int][math]::Round([double]$script:zoom * 100)
   if ($dir -gt 0) {
     foreach ($v in $script:ZoomSteps) { if ($v -gt $cur + 0.5) { Set-Zoom (($v) / 100.0); return } }
@@ -747,7 +807,7 @@ public class FlatPicker : Control
             int cx = Width - (int)Math.Round(17 * k);
             int cy = Height / 2 - 1;
             g.DrawLines(pen2, new Point[] {
-                new Point(cx - ah, cy - (int)Math.Round(ah / 2)), new Point(cx, cy + (int)Math.Round(ah / 2)), new Point(cx + ah, cy - (int)Math.Round(ah / 2))
+                new Point(cx - ah, cy - ah / 2), new Point(cx, cy + ah / 2), new Point(cx + ah, cy - ah / 2)
             });
         }
     }
@@ -838,7 +898,9 @@ $script:PickerOk = $false
 try {
   Add-Type -TypeDefinition $pickerSource -ReferencedAssemblies @('System.Windows.Forms', 'System.Drawing') -ErrorAction Stop
   $script:PickerOk = $true
-} catch { }
+} catch {
+  Write-UiDbg ("PICKER-FALLBACK " + $_.Exception.Message)
+}
 
 # 统一下拉框：编译成功用自绘控件，失败退回系统控件保证能跑
 function New-Picker($parent, [int]$x, [int]$y, [int]$w, [int]$h, [string[]]$items, [int]$sel) {
@@ -1671,10 +1733,23 @@ if (-not (Test-Path $Ffmpeg)) {
 # ---------------------------------------------------------------- 启动：自适应缩放
 $form.KeyPreview = $true
 
+# 拖拽 / 最大化时 Resize 会连续触发几十次，攒 70ms 只重排一次，避免闪烁
+$script:rsTimer = New-Object Windows.Forms.Timer
+$script:rsTimer.Interval = 70
+$script:rsTimer.Add_Tick({
+  $script:rsTimer.Stop()
+  try { Sync-UiToWindow } catch { Write-UiDbg ("RESIZE-ERROR " + $_.Exception.Message) }
+})
+$form.Add_Resize({
+  if ($script:zoomLock) { return }
+  $script:rsTimer.Stop()
+  $script:rsTimer.Start()
+})
+
 $form.Add_Load({
   try {
     Save-UiBaseline            # 记下当前渲染状态作为 100% 基准
-    Write-UiDbg ("baseline=" + $script:BASE_W + "x" + $script:BASE_H + " items=" + $script:UiItems.Count)
+    Write-UiDbg ("baseline=" + $script:BASE_W + "x" + $script:BASE_H + " items=" + $script:UiItems.Count + " picker=" + $script:PickerOk)
     $s = 0.0
     $raw = [string]$cfg['uiscale']
     if ($raw) {
