@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
   FetchrVidio 构建脚本
   ---------------------------------------------------------------
@@ -159,22 +159,22 @@ if (-not (Test-Path $iexpress)) {
   Write-Warn2 'iexpress.exe not found on this system - skipping exe (zip is still usable)'
 } else {
   # IExpress 会压平子目录：载荷必须放在同一层，setup.ps1 已兼容扁平布局
-  $flat = Join-Path $OutDir '_flat'
-  if (Test-Path $flat) { Remove-Item $flat -Recurse -Force }
+  $staging = Join-Path $env:TEMP ('fetchrvidio-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+  $flat = Join-Path $staging 'flat'
   New-Item -ItemType Directory -Path $flat -Force | Out-Null
-  foreach ($f in @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe', 'setup.ps1', 'setup.bat', 'README.txt')) {
+  foreach ($f in @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe')) {
+    Copy-Item (Join-Path $pkg "bin\$f") (Join-Path $flat $f) -Force
+  }
+  foreach ($f in @('setup.ps1', 'setup.bat', 'README.txt')) {
     Copy-Item (Join-Path $pkg $f) (Join-Path $flat $f) -Force
   }
 
   $exe = Join-Path $OutDir 'ytdlp-toolkit-win10-x64.exe'
   if (Test-Path $exe) { Remove-Item $exe -Force }
-  $staging = Join-Path $OutDir '_iexpress'
-  if (Test-Path $staging) { Remove-Item $staging -Recurse -Force }
-  New-Item -ItemType Directory -Path $staging -Force | Out-Null
 
   $sedTemplate = Join-Path $PSScriptRoot 'iexpress.sed'
   $sed = [IO.File]::ReadAllText($sedTemplate)
-  $sed = $sed.Replace('@TARGET@', $exe).Replace('@SOURCEDIR@', $flat).Replace('@STAGING@', $staging)
+  $sed = $sed.Replace('@TARGET@', $exe).Replace('@SOURCEDIR@', $flat)
   $sedPath = Join-Path $staging 'build.sed'
   Set-Content -Path $sedPath -Value $sed -Encoding ascii
 
@@ -184,10 +184,11 @@ if (-not (Test-Path $iexpress)) {
   $sw.Stop()
   if ($p.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw 'iexpress build failed' }
   Write-Ok ("exe: $([Math]::Round((Get-Item $exe).Length/1MB,1)) MB in $([Math]::Round($sw.Elapsed.TotalSeconds,1))s")
-}
 
-if (Test-Path (Join-Path $OutDir '_flat'))    { Remove-Item (Join-Path $OutDir '_flat') -Recurse -Force }
-if (Test-Path (Join-Path $OutDir '_iexpress')) { Remove-Item (Join-Path $OutDir '_iexpress') -Recurse -Force }
+  # 临时目录清理失败不影响产物可用
+  try { Remove-Item $staging -Recurse -Force -ErrorAction Stop }
+  catch { Write-Warn2 ("staging kept at $staging") }
+}
 
 Write-Step 'done'
 Get-ChildItem $OutDir | Select-Object Name, @{ n = 'MB'; e = { [Math]::Round($_.Length / 1MB, 2) } } | Format-Table -AutoSize
