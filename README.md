@@ -71,6 +71,8 @@ ytdlp-toolkit-win10-x64.exe
 
 打开时自动把剪贴板里的链接填进去；粘贴多条会依次下载。画质下拉的六档对应：最佳画质 / 1080P / 720P / 480P / 仅 MP3 / 仅音频原格式。
 
+右上角 `−` / 百分比 / `+` 是界面缩放：点百分比数字等于「按当前屏幕自动适配」，也可以按 `Ctrl +`、`Ctrl -` 缩放，`Ctrl + 0` 直接自适应。首次启动会按屏幕分辨率挑一个刚好放得下的尺寸，所以 1366×768 的老笔记本和 4K 大屏都不会把底栏按钮挤出屏幕；放大到超过屏幕时自动出滚动条，内容不会被裁掉。缩放比例记在 `%APPDATA%\FetchrVidio\config.ini`，换到更小的屏幕会自动收回。
+
 启动参数（快捷方式、计划任务可用）：
 
 ```powershell
@@ -173,6 +175,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
 - **日志采集绕开 PowerShell 事件系统**：`Form.ShowDialog()` 的模态循环里 `Register-ObjectEvent` 根本不派发（踩过坑），于是用 `Add-Type` 编译一个小 C# 桥接类挂 `OutputDataReceived`，把行写进 `ConcurrentQueue`，界面用 `Timer` 每 250ms 取走。
 - **中文日志要按 ANSI 解码**：yt-dlp 的 Python 运行时向管道写的是系统代码页（中文 Windows 为 CP936），按 UTF-8 解码会把标题变成 `????`，所以用 `Encoding.Default`。设 `PYTHONUTF8=1` 反而会让 PyInstaller 版直接崩在 `Winsock 10106`。
 - **DPI**：同一次 `Add-Type` 里调 `SetProcessDPIAware()`，125% / 150% 缩放下界面按真实像素绘制，不会被系统位图拉伸成模糊图。
+- **界面缩放是自研的等比引擎**：WinForms 没有 CSS transform，所以启动时把每个控件的坐标 / 尺寸 / 字号记成基准表，缩放时整体乘系数重算，并重新裁剪圆角 `Region`（它不会随 `Size` 变），自绘控件额外接收一个 `UiScale` 让内边距和箭头同步放大。只缩放控件、不改布局代码，任何档位下比例关系都不会错位。
+- **`@( 'a=' + $x, 'b=' + $y )` 是个坑**：PowerShell 里逗号优先级高于 `+`，这样写会被拼成**一个**字符串（元素之间空格连接）。配置写入必须给每个元素单独加括号，否则 `config.ini` 会变成一行、下一版再也读不回来。
 
 ## 常见问题
 

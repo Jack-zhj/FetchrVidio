@@ -221,8 +221,16 @@ if (-not (Test-Path $YtDlp)) {
 $cfg = @{}
 if (Test-Path $CfgFile) {
   try {
-    foreach ($line in (Get-Content -LiteralPath $CfgFile -Encoding UTF8)) {
-      if ($line -match '^\s*([^=]+)=(.*)$') { $cfg[$matches[1].Trim()] = $matches[2].Trim() }
+    # 按 "键=" 出现的位置切分，兼容「每行一组」和旧版本「整行空格分隔」两种写法，
+    # 值里带空格（如保存路径）也不会被截断。
+    $raw = [IO.File]::ReadAllText($CfgFile)
+    $hits = [regex]::Matches($raw, '([A-Za-z][A-Za-z0-9_]*)\s*=')
+    for ($i = 0; $i -lt $hits.Count; $i++) {
+      $k = $hits[$i].Groups[1].Value
+      $start = $hits[$i].Index + $hits[$i].Length
+      if ($i + 1 -lt $hits.Count) { $end = $hits[$i + 1].Index } else { $end = $raw.Length }
+      $v = $raw.Substring($start, $end - $start).Trim()
+      if ($k -and $v) { $cfg[$k] = $v }
     }
   } catch { }
 }
@@ -259,8 +267,10 @@ $form.Text = 'FetchrVidio · 视频下载器'
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object Drawing.Size(980, 800)
-$form.MinimumSize = New-Object Drawing.Size(996, 839)
-$form.StartPosition = 'CenterScreen'
+$form.StartPosition = 'Manual'          # 位置由缩放引擎按当前屏幕工作区计算
+$form.FormBorderStyle = 'FixedSingle'   # 尺寸只由缩放档位决定，避免手工拉伸出大片留白
+$form.MaximizeBox = $false
+$form.AutoScroll = $true                # 放大到超过屏幕时给滚动条，不裁掉内容
 $form.BackColor = $C_BG
 $form.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9)
 $form.AllowDrop = $true
@@ -282,10 +292,201 @@ function New-RoundPath([int]$w, [int]$h, [int]$r, [int]$ox = 0, [int]$oy = 0) {
   return $p
 }
 
-function Set-Round($ctrl, [int]$r) {
+function Set-RoundRegion($ctrl, [int]$r) {
   try {
-    $ctrl.Region = New-Object Drawing.Region (New-RoundPath ([int]$ctrl.Width) ([int]$ctrl.Height) $r)
+    if ($r -lt 1) { $r = 1 }
+    $w = [int]$ctrl.Width; $h = [int]$ctrl.Height
+    if ($w -lt 2) { $w = 2 }
+    if ($h -lt 2) { $h = 2 }
+    $ctrl.Region = New-Object Drawing.Region (New-RoundPath $w $h $r)
   } catch { }
+}
+
+function Set-Round($ctrl, [int]$r) {
+  Set-RoundRegion $ctrl $r
+  try { [void]$script:UiRound.Add(@{ Ctl = $ctrl; R = $r }) } catch { }
+}
+
+# ---------------------------------------------------------------- 缩放引擎
+# 思路：先记下「100% 时每个控件的坐标/尺寸/字号」作为基准，之后整体乘系数重算。
+# 只缩放控件，不改布局代码，所以任何档位下比例关系都不会错位。
+$script:UiItems   = New-Object System.Collections.ArrayList
+$script:UiRound   = New-Object System.Collections.ArrayList
+$script:UiInputs  = New-Object System.Collections.ArrayList
+$script:UiFonts   = New-Object System.Collections.ArrayList
+$script:BASE_W    = 980
+$script:BASE_H    = 800
+$script:zoom      = 1.0
+$script:zoomLock  = $false
+$script:ZoomSteps = @(60, 70, 80, 90, 100, 110, 125, 150, 175, 200)
+
+# 排查用：设置 FETCHR_DEBUG=<日志路径> 才会写文件，平时完全静默
+function Write-UiDbg([string]$m) {
+  try {
+    if ($env:FETCHR_DEBUG) {
+      [IO.File]::AppendAllText($env:FETCHR_DEBUG, (Get-Date).ToString('HH:mm:ss') + '  ' + $m + "`r`n")
+    }
+  } catch { }
+}
+
+# 记基准：遍历整棵控件树一次（DPI 自动缩放已完成，100% 就是系统 DPI 下的真实像素）
+function Save-UiBaseline {
+  $script:UiItems.Clear()
+  $stack = New-Object System.Collections.Stack
+  foreach ($c in $form.Controls) { if ($c) { $stack.Push($c) } }
+  while ($stack.Count -gt 0) {
+    $c = $stack.Pop()
+    if (-not $c) { continue }
+    $f = $c.Font
+    [void]$script:UiItems.Add(@{
+      Ctl = $c; X = $c.Left; Y = $c.Top; W = $c.Width; H = $c.Height
+      FSize = $f.Size; FName = $f.FontFamily.Name; FStyle = $f.Style
+      Dock = [string]$c.Dock; AutoSize = $c.AutoSize
+    })
+    foreach ($ch in $c.Controls) { if ($ch) { $stack.Push($ch) } }
+  }
+  $script:BASE_W = [int]$form.ClientSize.Width
+  $script:BASE_H = [int]$form.ClientSize.Height
+}
+
+# 按系数重排全部控件
+function Invoke-UiScale([double]$s) {
+  if ($s -lt 0.55) { $s = 0.55 }
+  if ($s -gt 2.2) { $s = 2.2 }
+
+  # 旧字体先留着，等新字体全部挂上之后再释放，避免重绘瞬间用到已销毁的句柄
+  $oldFonts = $script:UiFonts
+  $script:UiFonts = New-Object System.Collections.ArrayList
+
+  foreach ($b in $script:UiItems) {
+    $c = $b.Ctl
+    if (-not $c) { continue }
+    try {
+      $fs = [single]([math]::Round([double]$b.FSize * $s, 2))
+      if ($fs -lt 5.5) { $fs = 5.5 }
+      $nf = New-Object Drawing.Font($b.FName, $fs, $b.FStyle)
+      [void]$script:UiFonts.Add($nf)
+      $c.Font = $nf
+
+      $x = [int][math]::Round($b.X * $s)
+      $y = [int][math]::Round($b.Y * $s)
+      $w = [int][math]::Round($b.W * $s); if ($w -lt 1) { $w = 1 }
+      $h = [int][math]::Round($b.H * $s); if ($h -lt 1) { $h = 1 }
+
+      if ($b.Dock -eq 'Top' -or $b.Dock -eq 'Bottom') {
+        $c.Height = $h
+      } elseif ($b.Dock -eq 'Left' -or $b.Dock -eq 'Right') {
+        $c.Width = $w
+      } elseif ($b.Dock -eq 'Fill') {
+        # 尺寸由容器决定，只跟随父级
+      } else {
+        if (-not $b.AutoSize) { $c.Size = New-Object Drawing.Size($w, $h) }
+        $c.Location = New-Object Drawing.Point($x, $y)
+      }
+
+      # 自绘选择器：让内边距和箭头一起放大
+      if ($c.GetType().Name -eq 'FlatPicker') { $c.UiScale = [single]$s }
+    } catch { }
+  }
+
+  # 圆角 Region 不会随 Size 变化，必须按新尺寸重裁
+  foreach ($r in $script:UiRound) {
+    $rad = [int][math]::Round([double]$r.R * $s)
+    if ($rad -lt 1) { $rad = 1 }
+    Set-RoundRegion $r.Ctl $rad
+  }
+
+  # 输入框内部的 TextBox 重新居中对齐
+  foreach ($it in $script:UiInputs) {
+    try {
+      $fr = $it.Frame; $tb = $it.Txt
+      $pad = [int][math]::Round(9 * $s); if ($pad -lt 2) { $pad = 2 }
+      $tb.Left = $pad
+      $tb.Width = [math]::Max(12, $fr.Width - [int][math]::Round(20 * $s))
+      if ($it.Multi) {
+        $tb.Top = [int][math]::Round(7 * $s)
+        $tb.Height = [math]::Max(10, $fr.Height - [int][math]::Round(16 * $s))
+      } else {
+        $tb.Top = [math]::Max(0, [int](($fr.Height - $tb.Height) / 2))
+      }
+    } catch { }
+  }
+
+  foreach ($b in $script:UiItems) { try { if ($b.Ctl) { $b.Ctl.Invalidate() } } catch { } }
+
+  foreach ($f in $oldFonts) { try { $f.Dispose() } catch { } }
+}
+
+# 当前鼠标所在屏幕的可用区域（多显示器时窗口开在用户操作的那块屏上）
+function Get-UiWorkArea {
+  try {
+    $sc = [Windows.Forms.Screen]::FromPoint([Windows.Forms.Cursor]::Position)
+    if (-not $sc) { $sc = [Windows.Forms.Screen]::PrimaryScreen }
+    return $sc.WorkingArea
+  } catch {
+    return [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  }
+}
+
+# 刚好放满当前屏幕的缩放系数
+function Get-FitZoom {
+  $wa = Get-UiWorkArea
+  $aw = [math]::Max(560, $wa.Width - 20)
+  $ah = [math]::Max(420, $wa.Height - 56)   # 留标题栏和边框
+  $s = [math]::Min($aw / [double]$script:BASE_W, $ah / [double]$script:BASE_H)
+  if ($s -lt 0.55) { $s = 0.55 }
+  if ($s -gt 2.2) { $s = 2.2 }
+  return [math]::Round($s, 2)
+}
+
+# 应用缩放到指定系数，并把窗口按内容大小摆到屏幕中央
+function Set-Zoom {
+  param([double]$s, [switch]$NoSize)
+  if ($s -lt 0.55) { $s = 0.55 }
+  if ($s -gt 2.2) { $s = 2.2 }
+  $script:zoom = $s
+  $script:zoomLock = $true
+  try {
+    Invoke-UiScale $s
+    if (-not $NoSize) {
+      $wa = Get-UiWorkArea
+      $cw = [int][math]::Round($script:BASE_W * $s)
+      $ch = [int][math]::Round($script:BASE_H * $s)
+      $maxW = [math]::Max(560, $wa.Width - 20)
+      $maxH = [math]::Max(420, $wa.Height - 56)
+      $contentW = $cw; $contentH = $ch
+      if ($cw -gt $maxW) { $cw = $maxW }
+      if ($ch -gt $maxH) { $ch = $maxH }
+      # 先把滚动范围清零，避免旧值让 WinForms 把滚动条宽度算进客户区
+      $form.AutoScrollMinSize = New-Object Drawing.Size(0, 0)
+      $form.ClientSize = New-Object Drawing.Size($cw, $ch)
+      if ($contentW -gt $cw + 1 -or $contentH -gt $ch + 1) {
+        # 放大到装不下时才启用滚动，别裁掉内容
+        $form.AutoScrollMinSize = New-Object Drawing.Size($contentW, $contentH)
+      }
+      # 居中；窗口比屏幕还大（放大到超过分辨率）时贴住屏幕左上角，别跑出可视区
+      $nx = $wa.Left + [int](($wa.Width - $form.Width) / 2)
+      $ny = $wa.Top + [int](($wa.Height - $form.Height) / 2)
+      if ($nx -lt $wa.Left) { $nx = $wa.Left }
+      if ($ny -lt $wa.Top) { $ny = $wa.Top }
+      $form.Location = New-Object Drawing.Point($nx, $ny)
+    }
+  } finally { $script:zoomLock = $false }
+  try { $lblZoom.Text = [string]([int][math]::Round($s * 100)) + '%' } catch { }
+  Write-UiDbg ("zoom=" + $s + " client=" + $form.ClientSize.Width + "x" + $form.ClientSize.Height)
+}
+
+# 按档位放大 / 缩小（+1 放大，-1 缩小）
+function Step-Zoom([int]$dir) {
+  $cur = [int][math]::Round([double]$script:zoom * 100)
+  if ($dir -gt 0) {
+    foreach ($v in $script:ZoomSteps) { if ($v -gt $cur + 0.5) { Set-Zoom (($v) / 100.0); return } }
+    Set-Zoom 2.2
+  } else {
+    $rev = @($script:ZoomSteps); [array]::Reverse($rev)
+    foreach ($v in $rev) { if ($v -lt $cur - 0.5) { Set-Zoom (($v) / 100.0); return } }
+    Set-Zoom 0.55
+  }
 }
 
 # 白色圆角卡片：自带 1px 描边，靠层次而非阴影区分区块
@@ -299,7 +500,8 @@ function New-Card([int]$x, [int]$y, [int]$w, [int]$h) {
     try {
       $g = $e.Graphics
       $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) 10
+      $rad = [int][math]::Max(4, (10 * $script:zoom))
+      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) $rad
       $pen = New-Object Drawing.Pen($script:C_BORDER, 1)
       $g.DrawPath($pen, $path)
       $pen.Dispose()
@@ -353,7 +555,8 @@ function New-Input($parent, [int]$x, [int]$y, [int]$w, [int]$h, [bool]$multi) {
     try {
       $g = $e.Graphics
       $g.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) 7
+      $rad = [int][math]::Max(4, (7 * $script:zoom))
+      $path = New-RoundPath ([int]$s.Width - 1) ([int]$s.Height - 1) $rad
       $pen = New-Object Drawing.Pen($script:C_BORDER, 1)
       $g.DrawPath($pen, $path)
       $pen.Dispose()
@@ -384,6 +587,7 @@ function New-Input($parent, [int]$x, [int]$y, [int]$w, [int]$h, [bool]$multi) {
     $t.Size = New-Object Drawing.Size($tw2, 20)
   }
   $frame.Controls.Add($t)
+  [void]$script:UiInputs.Add(@{ Frame = $frame; Txt = $t; Multi = $multi })
   return $t
 }
 
@@ -467,6 +671,7 @@ using System.Windows.Forms;
 public class FlatPicker : Control
 {
     public System.Collections.Generic.List<string> Items = new System.Collections.Generic.List<string>();
+    public float UiScale = 1f;   // 界面缩放引擎写入，保证内边距/箭头跟着一起放大
     private int _sel = -1;
     private bool _hover = false;
     private ContextMenuStrip _menu;
@@ -519,25 +724,30 @@ public class FlatPicker : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.Clear(Color.White);
 
+        float k = UiScale <= 0f ? 1f : UiScale;
+        int pad   = (int)Math.Round(11 * k);
+        int arrow = (int)Math.Round(34 * k);
+        int ah    = (int)Math.Round(4 * k);
+
         Rectangle rect = new Rectangle(0, 0, Width - 1, Height - 1);
-        using (GraphicsPath path = Round(rect, 7))
+        using (GraphicsPath path = Round(rect, Math.Max(3, (int)Math.Round(7 * k))))
         using (Pen pen = new Pen(_hover ? Color.FromArgb(47, 107, 255) : Color.FromArgb(214, 222, 235), 1f))
         {
             g.DrawPath(pen, path);
         }
 
         Color txtColor = Enabled ? Color.FromArgb(15, 23, 42) : Color.FromArgb(172, 180, 192);
-        TextRenderer.DrawText(g, SelectedItem, Font, new Rectangle(11, 0, Width - 34, Height), txtColor,
+        TextRenderer.DrawText(g, SelectedItem, Font, new Rectangle(pad, 0, Width - arrow, Height), txtColor,
             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis);
 
-        using (Pen pen2 = new Pen(Color.FromArgb(132, 148, 172), 1.6f))
+        using (Pen pen2 = new Pen(Color.FromArgb(132, 148, 172), 1.6f * k))
         {
             pen2.StartCap = LineCap.Round;
             pen2.EndCap = LineCap.Round;
-            int cx = Width - 17;
+            int cx = Width - (int)Math.Round(17 * k);
             int cy = Height / 2 - 1;
             g.DrawLines(pen2, new Point[] {
-                new Point(cx - 4, cy - 2), new Point(cx, cy + 2), new Point(cx + 4, cy - 2)
+                new Point(cx - ah, cy - (int)Math.Round(ah / 2)), new Point(cx, cy + (int)Math.Round(ah / 2)), new Point(cx + ah, cy - (int)Math.Round(ah / 2))
             });
         }
     }
@@ -663,7 +873,8 @@ $hdr.Add_Paint({
     $g.FillRectangle($br, $rect)
     $br.Dispose()
     $bar = New-Object Drawing.SolidBrush($script:C_ACCENT)
-    $g.FillRectangle($bar, 0, [int]$s.Height - 3, [int]$s.Width, 3)
+    $bh = [int][math]::Max(2, (3 * $script:zoom))
+    $g.FillRectangle($bar, 0, [int]$s.Height - $bh, [int]$s.Width, $bh)
     $bar.Dispose()
   } catch { }
 })
@@ -704,6 +915,37 @@ $lblSub.Location = New-Object Drawing.Point(88, 57)
 $hdr.Controls.Add($lblSub)
 
 $btnHelp = New-Btn $hdr '使用说明' 856 30 100 32 'ghost'
+
+# ---- 界面缩放控件（− / 百分比 / +，点数字＝按当前屏幕自动适配）----------------
+$btnZoomOut = New-Btn $hdr '−' 688 30 30 32 'ghost'
+$btnZoomOut.Font = New-Object Drawing.Font('Microsoft YaHei UI', 12, [Drawing.FontStyle]::Bold)
+
+$lblZoom = New-Object Windows.Forms.Label
+$lblZoom.Text = '100%'
+$lblZoom.Font = New-Object Drawing.Font('Microsoft YaHei UI', 9, [Drawing.FontStyle]::Bold)
+$lblZoom.ForeColor = [Drawing.Color]::FromArgb(203, 220, 244)
+$lblZoom.BackColor = [Drawing.Color]::Transparent
+$lblZoom.TextAlign = 'MiddleCenter'
+$lblZoom.AutoSize = $false
+$lblZoom.Size = New-Object Drawing.Size(54, 32)
+$lblZoom.Location = New-Object Drawing.Point(722, 30)
+$lblZoom.Cursor = 'Hand'
+$hdr.Controls.Add($lblZoom)
+
+$btnZoomIn = New-Btn $hdr '+' 780 30 30 32 'ghost'
+$btnZoomIn.Font = New-Object Drawing.Font('Microsoft YaHei UI', 12, [Drawing.FontStyle]::Bold)
+
+$btnZoomOut.Add_Click({ Step-Zoom -1 })
+$btnZoomIn.Add_Click({ Step-Zoom 1 })
+$lblZoom.Add_Click({ Set-Zoom (Get-FitZoom) })
+$lblZoom.Add_MouseEnter({ $this.ForeColor = [Drawing.Color]::White })
+$lblZoom.Add_MouseLeave({ $this.ForeColor = [Drawing.Color]::FromArgb(203, 220, 244) })
+
+$script:tipZoom = New-Object Windows.Forms.ToolTip
+$script:tipZoom.AutoPopDelay = 8000
+$script:tipZoom.SetToolTip($btnZoomOut, '缩小界面（Ctrl + 减号）')
+$script:tipZoom.SetToolTip($btnZoomIn, '放大界面（Ctrl + 加号）')
+$script:tipZoom.SetToolTip($lblZoom, '点击数字：按当前屏幕自动适配（Ctrl + 0）')
 
 # ---- 卡片一：粘贴链接 -------------------------------------------------------
 $card1 = New-Card 20 110 940 128
@@ -986,20 +1228,23 @@ function Update-UrlInfo {
 function Save-Cfg {
   try {
     if (-not (Test-Path $CfgDir)) { New-Item -ItemType Directory -Path $CfgDir -Force | Out-Null }
+    # 注意：每个元素都要单独加括号。PowerShell 里逗号优先级高于 +，
+    # 直接写 'a=' + $x, 'b=' + $y 会被拼成一个字符串，配置就成一行了。
     $lines = @(
-      'quality='     + [string]$cboQ.SelectedIndex,
-      'cookie='      + [string]$cboCookie.SelectedIndex,
-      'jobs='        + [string]$cboJobs.SelectedIndex,
-      'out='         + $txtOut.Text.Trim(),
-      'template='    + $txtTpl.Text.Trim(),
-      'playlist='    + [string]([int]$chkList.Checked),
-      'subs='        + [string]([int]$chkSubs.Checked),
-      'embedsubs='   + [string]([int]$chkEmbed.Checked),
-      'meta='        + [string]([int]$chkMeta.Checked),
-      'compat='      + [string]([int]$chkCompat.Checked),
-      'openfolder='  + [string]([int]$chkOpen.Checked)
+      ('quality='    + [string]$cboQ.SelectedIndex),
+      ('cookie='     + [string]$cboCookie.SelectedIndex),
+      ('jobs='       + [string]$cboJobs.SelectedIndex),
+      ('out='        + $txtOut.Text.Trim()),
+      ('template='   + $txtTpl.Text.Trim()),
+      ('playlist='   + [string]([int]$chkList.Checked)),
+      ('subs='       + [string]([int]$chkSubs.Checked)),
+      ('embedsubs='  + [string]([int]$chkEmbed.Checked)),
+      ('meta='       + [string]([int]$chkMeta.Checked)),
+      ('compat='     + [string]([int]$chkCompat.Checked)),
+      ('openfolder=' + [string]([int]$chkOpen.Checked)),
+      ('uiscale='    + [string]([int][math]::Round($script:zoom * 100)))
     )
-    Set-Content -LiteralPath $CfgFile -Value $lines -Encoding UTF8
+    Set-Content -LiteralPath $CfgFile -Value ($lines -join "`r`n") -Encoding UTF8
   } catch { }
 }
 
@@ -1423,14 +1668,50 @@ if (-not (Test-Path $Ffmpeg)) {
   $lblStatus.Text = '警告：缺少 ffmpeg.exe，高清合并与转 MP3 会失败'
 }
 
-# 高 DPI 屏幕（125% / 150%）上已经按真实像素渲染，这里只保证窗口不小于可用尺寸
-$appliedDpi = 96
-try {
-  $appliedDpi = [int](Get-ItemProperty -Path 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction Stop).AppliedDPI
-} catch { }
-if ($appliedDpi -ge 144) {
-  # 200% 及以上：基础布局在窄屏上会偏挤，允许窗体随内容拉伸
-  $form.MinimumSize = New-Object Drawing.Size(940, 726)
-}
+# ---------------------------------------------------------------- 启动：自适应缩放
+$form.KeyPreview = $true
+
+$form.Add_Load({
+  try {
+    Save-UiBaseline            # 记下当前渲染状态作为 100% 基准
+    Write-UiDbg ("baseline=" + $script:BASE_W + "x" + $script:BASE_H + " items=" + $script:UiItems.Count)
+    $s = 0.0
+    $raw = [string]$cfg['uiscale']
+    if ($raw) {
+      $v = 0.0
+      if ([double]::TryParse($raw, [ref]$v)) {
+        if ($v -ge 55 -and $v -le 220) { $s = $v / 100.0 }
+      }
+    }
+    Write-UiDbg ("cfg uiscale=" + $raw + " parsed=" + $s)
+    $fit = Get-FitZoom
+    if ($s -le 0) {
+      $s = $fit                # 首次运行：直接铺满当前屏幕
+      if ($s -gt 1.25) { $s = 1.25 }
+    } elseif ($s -gt $fit) {
+      $s = $fit                # 换到更小的屏幕时自动回收，保证界面完整可见
+    }
+    Write-UiDbg ("fit=" + $fit + " final=" + $s)
+    Set-Zoom $s
+    Write-UiDbg ("client=" + $form.ClientSize.Width + "x" + $form.ClientSize.Height)
+  } catch {
+    Write-UiDbg ("LOAD-ERROR " + $_.Exception.GetType().Name + ": " + $_.Exception.Message + " @ " + $_.InvocationInfo.ScriptLineNumber + " :: " + $_.ScriptStackTrace)
+  }
+})
+
+# 快捷键：Ctrl + 加号 / 减号缩放，Ctrl + 0 自适应当前屏幕
+$form.Add_KeyDown({
+  param($s, $e)
+  if (-not $e.Control) { return }
+  switch ([string]$e.KeyCode) {
+    'Oemplus'  { Step-Zoom 1;  $e.SuppressKeyPress = $true }
+    'Add'      { Step-Zoom 1;  $e.SuppressKeyPress = $true }
+    'OemMinus' { Step-Zoom -1; $e.SuppressKeyPress = $true }
+    'Subtract' { Step-Zoom -1; $e.SuppressKeyPress = $true }
+    'D0'       { Set-Zoom (Get-FitZoom); $e.SuppressKeyPress = $true }
+    'NumPad0'  { Set-Zoom (Get-FitZoom); $e.SuppressKeyPress = $true }
+    default    { }
+  }
+})
 
 [void]$form.ShowDialog()
