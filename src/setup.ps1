@@ -3,6 +3,32 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
 
+# 从自解压包启动时，外层 cmd 会一直停在后台等我们结束（不能提前退出，否则
+# wextract 会把临时目录删掉）。为了避免用户看到一个黑框，这里把它藏起来。
+$script:ConHidden = $false
+try {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class FetchrCon {
+    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    public static void Hide() { try { IntPtr h = GetConsoleWindow(); if (h != IntPtr.Zero) ShowWindow(h, 0); } catch { } }
+    public static void Show() { try { IntPtr h = GetConsoleWindow(); if (h != IntPtr.Zero) ShowWindow(h, 5); } catch { } }
+}
+'@ -ErrorAction Stop
+} catch { }
+
+function Hide-Con {
+  if ($script:ConHidden) { return }
+  try { [FetchrCon]::Hide(); $script:ConHidden = $true } catch { }
+}
+
+function Show-Con {
+  if (-not $script:ConHidden) { return }
+  try { [FetchrCon]::Show(); $script:ConHidden = $false } catch { }
+}
+
 $Root = $PSScriptRoot
 if (Test-Path (Join-Path $Root 'bin\yt-dlp.exe')) {
   $SrcDir = Join-Path $Root 'bin'
@@ -158,6 +184,7 @@ function Install-Components {
 }
 
 if ($Silent) {
+  Hide-Con
   if ($env:SETUP_DIR) { $TargetDir = $env:SETUP_DIR.Trim().TrimEnd('\') }
   Set-Content -Path $LogPath -Value ('yt-dlp toolkit installer  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')) -Encoding utf8
   Write-Log "source = $SrcDir"
@@ -168,6 +195,7 @@ if ($Silent) {
     exit 0
   } catch {
     Write-Log ('RESULT: FAILED - ' + $_.Exception.Message)
+    Show-Con
     exit 1
   }
 }
@@ -529,5 +557,13 @@ $form.Add_FormClosing({
 })
 
 $form.TopMost = $true
-[void]$form.ShowDialog()
+Hide-Con
+try {
+  [void]$form.ShowDialog()
+} catch {
+  Show-Con
+  [void][Windows.Forms.MessageBox]::Show("安装向导无法启动：`r`n" + $_.Exception.Message, 'yt-dlp + FFmpeg 安装向导', 'OK', 'Error')
+  exit 1
+}
 $form.TopMost = $false
+Show-Con
