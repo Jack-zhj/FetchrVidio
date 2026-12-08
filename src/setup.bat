@@ -2,9 +2,10 @@
 rem ---------------------------------------------------------------------------
 rem  Launcher for the setup wizard.
 rem  IMPORTANT: powershell MUST run in the foreground here.
-rem  The installer is packed as an IExpress self-extracting exe; wextract deletes
-rem  its temp folder as soon as this batch exits. If we detach powershell with
-rem  "start", the extracted files vanish first and the wizard dies instantly
+rem  The installer (launcher.exe + appended zip payload) extracts into
+rem  %LOCALAPPDATA%\Temp\FetchrSetup_xxxx and waits for this batch to exit
+rem  before deleting that folder. If we detach powershell with "start", the
+rem  extracted files vanish first and the wizard dies instantly
 rem  (looks like a crash / flash-exit). So we block until setup.ps1 finishes.
 rem  The console window is hidden by setup.ps1 itself, so no black box is shown.
 rem ---------------------------------------------------------------------------

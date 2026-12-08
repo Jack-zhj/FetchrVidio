@@ -3,8 +3,8 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 [System.Windows.Forms.Application]::SetCompatibleTextRenderingDefault($false)
 
-# 从自解压包启动时，外层 cmd 会一直停在后台等我们结束（不能提前退出，否则
-# wextract 会把临时目录删掉）。为了避免用户看到一个黑框，这里把它藏起来。
+# 从安装包启动时，启动器会一直等我们结束再清理临时目录（不能提前退出，否则
+# 解压出来的文件会被删掉）。为了避免用户看到一个黑框，这里把它藏起来。
 $script:ConHidden = $false
 try {
   Add-Type -TypeDefinition @'
@@ -75,18 +75,6 @@ cd /d "%~dp0output"
 cmd /k
 '@
 
-$UnBat = @'
-@echo off
-setlocal
-set "TARGET=%~dp0"
-if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
-echo Removing from user PATH: %TARGET%
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=$env:TARGET; $c=[Environment]::GetEnvironmentVariable('Path','User'); if($null -eq $c){exit 0}; $parts=$c -split ';' | Where-Object { $_ -ne '' }; $new=$parts | Where-Object { $_ -ne $p }; [Environment]::SetEnvironmentVariable('Path',($new -join ';'),'User')"
-echo.
-echo Done. You can now delete this folder.
-pause
-'@
-
 $GuiBat = @'
 @echo off
 rem FetchrVidio 图形界面入口（建议用桌面快捷方式，不会闪黑框）
@@ -98,6 +86,13 @@ function Write-Log {
   if ($Silent) {
     Add-Content -Path $LogPath -Value ('[' + (Get-Date -Format 'HH:mm:ss') + '] ' + $Message) -Encoding utf8
   }
+}
+
+# PATH 里同一目录可能写成 D:\x / D:/x / 末尾带斜杠，比较前统一成小写反斜杠形式，
+# 否则 `-notcontains` 判不出来，会往 PATH 里塞重复项
+function Get-PathKey([string]$p) {
+  if ([string]::IsNullOrWhiteSpace($p)) { return '' }
+  return ($p.Trim().TrimEnd('\').TrimEnd('/').Replace('/', '\')).ToLowerInvariant()
 }
 
 function Install-Components {
@@ -133,7 +128,10 @@ function Install-Components {
   $outDir = Join-Path $TargetDir 'output'
   if (-not (Test-Path $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
   Set-Content -Path (Join-Path $TargetDir 'start.bat') -Value $StartBat -Encoding ascii
-  Set-Content -Path (Join-Path $TargetDir 'uninstall.bat') -Value $UnBat -Encoding ascii
+  # 卸载脚本直接复制包内那份，避免安装版与便携版两套逻辑各写一遍（以前就是这样跑偏的）
+  $unbat = Join-Path $SrcDir 'uninstall.bat'
+  if (-not (Test-Path $unbat)) { throw '安装包缺少 uninstall.bat，可能不完整' }
+  Copy-Item $unbat (Join-Path $TargetDir 'uninstall.bat') -Force
   $readme = Join-Path $SrcDir 'README.txt'
   if (Test-Path $readme) { Copy-Item $readme (Join-Path $TargetDir 'README.txt') -Force }
 
@@ -149,7 +147,9 @@ function Install-Components {
     & $fire '正在写入用户 PATH（HKCU 环境变量）' ([int](5 + ($done / $totalTasks) * 75))
     $cur = [Environment]::GetEnvironmentVariable('Path', 'User')
     $parts = @($cur -split ';' | Where-Object { $_ -ne '' })
-    if ($parts -notcontains $TargetDir) {
+    $key = Get-PathKey $TargetDir
+    $exists = @($parts | Where-Object { (Get-PathKey $_) -eq $key }).Count -gt 0
+    if (-not $exists) {
       [Environment]::SetEnvironmentVariable('Path', ((@($parts) + $TargetDir) -join ';'), 'User')
     }
     $done++

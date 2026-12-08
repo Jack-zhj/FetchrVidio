@@ -1,8 +1,19 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Windows.Forms;
+
+// 版本资源：让资源管理器/属性页显示正常名称与版本，而不是 0.0.0.0 + 空描述。
+// 每次发版只需改这里的三行。
+[assembly: AssemblyTitle("FetchrVidio 安装程序")]
+[assembly: AssemblyProduct("FetchrVidio 视频下载器")]
+[assembly: AssemblyDescription("FetchrVidio 视频下载器安装程序（yt-dlp + FFmpeg）")]
+[assembly: AssemblyCompany("FetchrVidio")]
+[assembly: AssemblyFileVersion("1.3.2.0")]
+[assembly: AssemblyVersion("1.3.2.0")]
+[assembly: AssemblyInformationalVersion("1.3.2")]
 
 namespace FetchrSetup
 {

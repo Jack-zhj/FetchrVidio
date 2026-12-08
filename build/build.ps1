@@ -3,7 +3,7 @@
   FetchrVidio 构建脚本
   ---------------------------------------------------------------
   下载官方 yt-dlp / FFmpeg（GPL 全功能静态版），组装便携目录，
-  输出 zip 便携包与单文件自解压安装程序（IExpress 封装）。
+  输出 zip 便携包与单文件安装程序（自研启动器 + 追加 ZIP 载荷）。
 
   用法:
     powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
@@ -160,7 +160,13 @@ foreach ($name in @('setup.ps1', 'fetchr-gui.ps1', 'setup.bat', 'install.bat', '
   $s = Join-Path $SrcDir $name
   $text = [IO.File]::ReadAllText($s).Replace("`r`n", "`n")
   if ($name -like '*.ps1') { [IO.File]::WriteAllText((Join-Path $pkg $name), $text, $utf8Bom) }
-  else { [IO.File]::WriteAllText((Join-Path $pkg $name), $text, $ascii) }
+  else {
+    # .bat 写的是纯 ASCII：中文注释会在打包后变成一串「?」，既不美观也白白改变体积
+    if ($text -match '[^\x00-\x7F]') {
+      throw ("$name contains non-ASCII characters; *.bat must stay pure ASCII (comments in English)")
+    }
+    [IO.File]::WriteAllText((Join-Path $pkg $name), $text, $ascii)
+  }
 }
 [IO.File]::WriteAllText((Join-Path $pkg 'README.txt'), [IO.File]::ReadAllText((Join-Path $RepoRoot 'docs\USAGE.txt')), $utf8Bom)
 
@@ -201,7 +207,7 @@ if (-not $sevenZip) {
   foreach ($f in @('yt-dlp.exe', 'ffmpeg.exe', 'ffprobe.exe')) {
     Copy-Item (Join-Path $pkg "bin\$f") (Join-Path $flat $f) -Force
   }
-  foreach ($f in @('setup.ps1', 'fetchr-gui.ps1', 'app.ico', 'setup.bat', 'README.txt')) {
+  foreach ($f in @('setup.ps1', 'fetchr-gui.ps1', 'app.ico', 'setup.bat', 'uninstall.bat', 'README.txt')) {
     Copy-Item (Join-Path $pkg $f) (Join-Path $flat $f) -Force
   }
 
@@ -216,18 +222,36 @@ if (-not $sevenZip) {
   if ($LASTEXITCODE -ne 0 -or -not (Test-Path $payload)) { throw 'payload zip failed' }
 
   # 2) 编译启动器（winexe，带图标）
+  #    用 csc.exe 外部进程编译，而不是 Add-Type：Add-Type 会把生成的程序集载入
+  #    当前 PowerShell 进程，launcher.exe 随即被独占，末尾删 staging 时永远失败。
   $launcherExe = Join-Path $staging 'launcher.exe'
   $cs = Join-Path $RepoRoot 'src\launcher.cs'
   if (-not (Test-Path $cs)) { throw "missing launcher source: $cs" }
-  $cp = New-Object System.CodeDom.Compiler.CompilerParameters
-  $cp.GenerateExecutable = $true
-  $cp.OutputAssembly = $launcherExe
   $icoPath = Join-Path $RepoRoot 'assets\app.ico'
-  if (Test-Path $icoPath) { $cp.CompilerOptions = '/win32icon:"' + $icoPath + '"' }
-  foreach ($ref in @('System.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')) {
-    [void]$cp.ReferencedAssemblies.Add($ref)
+
+  $csc = @(
+    (Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+    (Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+  ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+  if ($csc) {
+    $cscArgs = @('/nologo', '/target:winexe', '/optimize+', "/out:$launcherExe",
+                 '/r:System.dll', '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll')
+    if (Test-Path $icoPath) { $cscArgs += "/win32icon:$icoPath" }
+    $cscArgs += $cs
+    & $csc @cscArgs
+    if ($LASTEXITCODE -ne 0) { throw "launcher build failed (csc exit $LASTEXITCODE)" }
+  } else {
+    Write-Warn2 'csc.exe not found - falling back to Add-Type'
+    $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+    $cp.GenerateExecutable = $true
+    $cp.OutputAssembly = $launcherExe
+    if (Test-Path $icoPath) { $cp.CompilerOptions = '/win32icon:"' + $icoPath + '"' }
+    foreach ($ref in @('System.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')) {
+      [void]$cp.ReferencedAssemblies.Add($ref)
+    }
+    Add-Type -TypeDefinition ([IO.File]::ReadAllText($cs)) -CompilerParameters $cp -ErrorAction Stop
   }
-  Add-Type -TypeDefinition ([IO.File]::ReadAllText($cs)) -CompilerParameters $cp -ErrorAction Stop
   if (-not (Test-Path $launcherExe)) { throw 'launcher build failed' }
 
   # 3) 启动器 + 载荷 + 尾部（Int64 长度 + 24 字节 magic）拼成单文件
@@ -256,8 +280,10 @@ if (-not $sevenZip) {
   if ($mb -lt 60) { throw "installer too small ($mb MB) - payload missing" }
   Write-Ok ("exe: $mb MB in $([Math]::Round($sw.Elapsed.TotalSeconds,1))s (launcher + zip payload, no CAB)")
 
-  try { Remove-Item $staging -Recurse -Force -ErrorAction Stop }
-  catch { Write-Warn2 ("staging kept at $staging") }
+  try { [IO.Directory]::Delete($staging, $true) } catch {
+    try { Remove-Item $staging -Recurse -Force -ErrorAction Stop }
+    catch { Write-Warn2 ("staging kept at $staging") }
+  }
 }
 
 Write-Step 'done'
