@@ -263,7 +263,7 @@ $script:userStop  = $false
 # ---------------------------------------------------------------- 窗体
 
 $form = New-Object Windows.Forms.Form
-$form.Text = 'FetchrVidio · 视频下载器  v1.3.0'
+$form.Text = 'FetchrVidio · 视频下载器  v1.3.1'
 $form.AutoScaleDimensions = New-Object Drawing.SizeF(96, 96)
 $form.AutoScaleMode = [Windows.Forms.AutoScaleMode]::Dpi
 $form.ClientSize = New-Object Drawing.Size(980, 800)

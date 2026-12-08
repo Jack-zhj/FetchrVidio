@@ -183,11 +183,18 @@ Write-Ok ("zip: $([Math]::Round((Get-Item $zip).Length/1MB,1)) MB in $([Math]::R
 
 # ---------------------------------------------------------------- 4. exe 安装包
 Write-Step 'stage 4/4  build installer exe'
-$iexpress = Join-Path $env:WINDIR 'System32\iexpress.exe'
-if (-not (Test-Path $iexpress)) {
-  Write-Warn2 'iexpress.exe not found on this system - skipping exe (zip is still usable)'
+# 不再用 IExpress：wextract 走的是 Windows CAB 解压 API，在簇大小大于 64KB 的卷
+# （例如 311GB 的 exFAT、默认 128KB 簇）上会直接弹「不支持此系统的簇大小」然后退出，
+# 连向导都进不去。改成「自研启动器 + 追加 ZIP 载荷」：普通文件 IO + tar.exe 解压，
+# 并把解压目录固定在 %LOCALAPPDATA%\Temp（系统盘 NTFS），彻底绕开 CAB 与大簇卷。
+$sevenZip = @(
+  'C:\Program Files\7-Zip\7z.exe',
+  'C:\Program Files (x86)\7-Zip\7z.exe'
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+if (-not $sevenZip) {
+  Write-Warn2 '7-Zip not found - skipping exe (zip is still usable)'
 } else {
-  # IExpress 会压平子目录：载荷必须放在同一层，setup.ps1 已兼容扁平布局
   $staging = Join-Path $env:TEMP ('fetchrvidio-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
   $flat = Join-Path $staging 'flat'
   New-Item -ItemType Directory -Path $flat -Force | Out-Null
@@ -198,23 +205,57 @@ if (-not (Test-Path $iexpress)) {
     Copy-Item (Join-Path $pkg $f) (Join-Path $flat $f) -Force
   }
 
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+
+  # 1) 载荷打成 zip（deflate）：tar.exe 能直接解，且不涉及 CAB
+  $payload = Join-Path $staging 'payload.zip'
+  Push-Location $flat
+  try {
+    & $sevenZip a -tzip -mx=5 -bso0 -bsp0 $payload '*' | Out-Null
+  } finally { Pop-Location }
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $payload)) { throw 'payload zip failed' }
+
+  # 2) 编译启动器（winexe，带图标）
+  $launcherExe = Join-Path $staging 'launcher.exe'
+  $cs = Join-Path $RepoRoot 'src\launcher.cs'
+  if (-not (Test-Path $cs)) { throw "missing launcher source: $cs" }
+  $cp = New-Object System.CodeDom.Compiler.CompilerParameters
+  $cp.GenerateExecutable = $true
+  $cp.OutputAssembly = $launcherExe
+  $icoPath = Join-Path $RepoRoot 'assets\app.ico'
+  if (Test-Path $icoPath) { $cp.CompilerOptions = '/win32icon:"' + $icoPath + '"' }
+  foreach ($ref in @('System.dll', 'System.Windows.Forms.dll', 'System.Drawing.dll')) {
+    [void]$cp.ReferencedAssemblies.Add($ref)
+  }
+  Add-Type -TypeDefinition ([IO.File]::ReadAllText($cs)) -CompilerParameters $cp -ErrorAction Stop
+  if (-not (Test-Path $launcherExe)) { throw 'launcher build failed' }
+
+  # 3) 启动器 + 载荷 + 尾部（Int64 长度 + 24 字节 magic）拼成单文件
   $exe = Join-Path $OutDir 'ytdlp-toolkit-win10-x64.exe'
   if (Test-Path $exe) { Remove-Item $exe -Force }
+  $out = [IO.File]::Create($exe)
+  try {
+    $in = [IO.File]::OpenRead($launcherExe)
+    try { $in.CopyTo($out) } finally { $in.Dispose() }
+    $in = [IO.File]::OpenRead($payload)
+    try {
+      $payLen = $in.Length
+      $in.CopyTo($out)
+    } finally { $in.Dispose() }
+    $lenBytes = [BitConverter]::GetBytes([Int64]$payLen)
+    $out.Write($lenBytes, 0, 8)
+    # magic 必须与 src\launcher.cs 里的 Magic 常量完全一致（16 字节）
+    $mg = [Text.Encoding]::ASCII.GetBytes('FETCHR_PAYLOAD_1')
+    if ($mg.Length -ne 16) { throw 'payload magic must be exactly 16 bytes' }
+    $out.Write($mg, 0, $mg.Length)
+  } finally { $out.Dispose() }
 
-  $sedTemplate = Join-Path $PSScriptRoot 'iexpress.sed'
-  $sed = [IO.File]::ReadAllText($sedTemplate)
-  $sed = $sed.Replace('@TARGET@', $exe).Replace('@SOURCEDIR@', $flat)
-  $sedPath = Join-Path $staging 'build.sed'
-  Set-Content -Path $sedPath -Value $sed -Encoding ascii
-
-  $sw = [Diagnostics.Stopwatch]::StartNew()
-  # IExpress 是 GUI 子系统程序，必须 -Wait，否则进程立刻返回、产物还没生成
-  $p = Start-Process -FilePath $iexpress -ArgumentList '/N', '/Q', $sedPath -Wait -PassThru
   $sw.Stop()
-  if ($p.ExitCode -ne 0 -or -not (Test-Path $exe)) { throw 'iexpress build failed' }
-  Write-Ok ("exe: $([Math]::Round((Get-Item $exe).Length/1MB,1)) MB in $([Math]::Round($sw.Elapsed.TotalSeconds,1))s")
+  if (-not (Test-Path $exe)) { throw 'installer exe build failed' }
+  $mb = [Math]::Round((Get-Item $exe).Length / 1MB, 1)
+  if ($mb -lt 60) { throw "installer too small ($mb MB) - payload missing" }
+  Write-Ok ("exe: $mb MB in $([Math]::Round($sw.Elapsed.TotalSeconds,1))s (launcher + zip payload, no CAB)")
 
-  # 临时目录清理失败不影响产物可用
   try { Remove-Item $staging -Recurse -Force -ErrorAction Stop }
   catch { Write-Warn2 ("staging kept at $staging") }
 }

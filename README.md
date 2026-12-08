@@ -137,18 +137,18 @@ yt-dlp -U
 
 ```
 FetchrVidio/
-├─ src/                        安装器与服务脚本（进 Git）
+├─ src/
 │  ├─ fetchr-gui.ps1           图形下载器（主入口，WinForms）
 │  ├─ setup.ps1                图形安装向导（PowerShell 5.1 + WinForms，零依赖）
 │  ├─ setup.bat                隐藏控制台拉起向导
+│  ├─ launcher.cs              安装包启动器（解出载荷 → 运行 setup.bat）
 │  ├─ install.bat / uninstall.bat  PATH 注册 / 移除
 │  ├─ start.bat                打开已配好环境的终端
 │  ├─ download.bat             拖拽链接下载视频
 │  └─ download-mp3.bat         拖拽链接抽音频
 ├─ assets/app.ico              桌面快捷方式图标
 ├─ build/
-│  ├─ build.ps1                一键构建：下二进制 → 组装 → 出 zip + exe
-│  └─ iexpress.sed             自解压包模板（由 build.ps1 渲染）
+│  └─ build.ps1                一键构建：下二进制 → 组装 → 出 zip + exe
 ├─ docs/USAGE.txt              随包分发的中文说明（安装后同目录可读）
 └─ .github/workflows/build.yml 推 tag 时自动构建并发布 Release
 ```
@@ -165,13 +165,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
 
 产物落在 `dist\`：`ytdlp-toolkit\`（目录）、`ytdlp-toolkit-win10-x64.zip`、`ytdlp-toolkit-win10-x64.exe`。
 
-构建依赖：Windows 10/11 + PowerShell 5.1，封装 exe 用系统自带的 `IExpress`（`System32\iexpress.exe`），**不需要 NSIS / 7-Zip / 编译工具链**。
+构建依赖：Windows 10/11 + PowerShell 5.1 + 已安装的 7-Zip（`7z.exe`，用来压载荷）。exe 的启动器用 .NET 自带的 C# 编译器现场生成，**不需要 NSIS / InnoSetup**。
 
 ## 实现要点
 
 - **零依赖 GUI**：安装向导是手写的 WinForms 脚本（`setup.ps1`，UTF-8 带 BOM，否则 PowerShell 5.1 读中文会乱码），分发时不带任何运行时。
-- **单文件自解压**：用 IExpress 封装，CAB 的 MSZIP 压缩率比 zip 的 deflate 更好，所以 exe（122 MB）反而比 zip（144 MB）小。
-- **IExpress 会压平子目录**（`bin\a.txt` → `a.txt`），因此 `setup.ps1` 同时兼容「扁平载荷」和「`bin\` 子目录」两种布局。
+- **单文件安装器 = 启动器 + 追加的 ZIP 载荷**：`launcher.cs` 编译成 winexe（10 KB），尾部追加 zip 与「Int64 长度 + 16 字节 magic」，运行时自己定位载荷、解到 `%LOCALAPPDATA%\Temp\FetchrSetup_xxxx`、再前台等 `setup.bat` 跑完。
+- **为什么不再用 IExpress**：wextract 走的是 Windows CAB 解压 API，在**簇大小大于 64 KB 的卷**（比如 311 GB 的 exFAT，默认 128 KB 簇）上会直接弹「不支持此系统的簇大小」并退出，向导都进不去。换成普通文件 IO + 系统自带 `tar.exe` 解 zip 后，与簇大小、文件系统无关；解压目录也刻意避开 `%TEMP%`（它可能被重定向到别的卷），固定落在系统盘用户目录。
+- **载荷布局是扁平的**（`yt-dlp.exe` 与 `setup.ps1` 同级），因此 `setup.ps1` 同时兼容「扁平载荷」和「`bin\` 子目录」两种布局。
 - **必须用 GPL 版 FFmpeg**：LGPL 构建剔除了 GPL 许可的 libx264，转码 H.264 会直接报 `Unknown encoder 'libx264'`。yt-dlp 的合并走流复制不受影响，但转码就废了。
 - **弃用 7-Zip SFX**：7-Zip 26.01 的 extra 包已不再提供可执行 `RunProgram` 的安装型 SFX 模块（只剩 `7za`）。
 - **日志采集绕开 PowerShell 事件系统**：`Form.ShowDialog()` 的模态循环里 `Register-ObjectEvent` 根本不派发（踩过坑），于是用 `Add-Type` 编译一个小 C# 桥接类挂 `OutputDataReceived`，把行写进 `ConcurrentQueue`，界面用 `Timer` 每 250ms 取走。
@@ -193,6 +194,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build\build.ps1
 **某些网站下不了？** Netflix 这类 Widevine DRM 加密内容，任何开源工具都无解，这是加密与版权限制，不是工具问题。
 
 **exe 被 SmartScreen 拦住？** 安装包未做数字签名，点「更多信息」→「仍要运行」即可。要免提示需要购买代码签名证书。
+
+**旧版 exe 弹出「不支持此系统的簇大小」？** v1.3.0 及更早的安装包用 IExpress（CAB）封装，而 Windows 的 CAB 解压 API 不支持簇大小超过 64 KB 的卷（311 GB 的 exFAT 默认 128 KB 簇）。升级到 v1.3.1 即可——改成自研启动器 + zip 载荷，不再走 CAB。临时办法：把 exe 复制到 C 盘（NTFS、4 KB 簇）再双击。
 
 ## 许可
 
